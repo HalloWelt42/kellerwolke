@@ -8,7 +8,6 @@ Verweise (KW-10) erscheinen als gewöhnliche Dateien mit dem Inhalt ihres Origin
 MOVE auf einen Verweis weist WebDAV ab (403); verwaiste Verweise fehlen in der Liste.
 """
 
-import asyncio
 import base64
 from datetime import datetime, timezone
 from email.utils import format_datetime
@@ -22,7 +21,7 @@ from starlette.responses import Response, StreamingResponse
 from app.auslieferung import inhalt_antwort
 from app.config import EINSTELLUNGEN
 from app.ports import DateiZuGross, SpeicherNichtVerfuegbar
-from module.ablage.strom import StromLeser
+from module.ablage.strom import aus_anfrage as strom_aus_anfrage
 from module.speicher import verweise
 from module.speicher.dienst import NameBelegt, ZielUngueltig
 from module.suche.dienst import indizierung_starten
@@ -192,7 +191,7 @@ async def _put(request, benutzer, pfad) -> Response:
     if _nur_lesbar(vorher):
         return Response(status_code=403)
     existierte = bool(vorher and not vorher["geloescht"] and vorher["typ"] == "datei")
-    quelle = StromLeser(request.stream(), asyncio.get_running_loop())
+    quelle = strom_aus_anfrage(request)
     try:
         knoten, _hash, _groesse = await speicher.datei_hochladen_strom(
             benutzer["id"], parent, name, quelle, EINSTELLUNGEN.max_upload)

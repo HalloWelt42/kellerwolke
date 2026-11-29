@@ -16,6 +16,7 @@ import type {
   Pfadteil,
   PoolAufraeumen,
   PoolPruefung,
+  Speicherklassen,
   Recht,
   SpeicherStatus,
   Verschiebung,
@@ -429,6 +430,17 @@ export function datenablageVerschieben(ziel: string): Promise<Verschiebung> {
 
 export function verschiebungStand(): Promise<Verschiebung> {
   return hole<Verschiebung>("/v1/admin/speicherort/verschieben");
+}
+
+export function speicherklassen(): Promise<Speicherklassen> {
+  return hole<Speicherklassen>("/v1/admin/speicherklassen");
+}
+
+export function umzugSteuern(aktion: "starten" | "pausieren"): Promise<Speicherklassen> {
+  return hole<Speicherklassen>("/v1/admin/speicherklassen/umzug", {
+    method: "POST",
+    body: JSON.stringify({ aktion }),
+  });
 }
 
 export function poolPruefung(tief = false): Promise<PoolPruefung> {

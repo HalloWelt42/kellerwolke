@@ -20,10 +20,9 @@ sys.path.insert(0, str(WURZEL / "backend"))
 from psycopg.rows import dict_row  # noqa: E402
 from psycopg_pool import AsyncConnectionPool  # noqa: E402
 
-from app.adapters.filesystem_blobstore import FilesystemBlobStore  # noqa: E402
 from app.config import EINSTELLUNGEN  # noqa: E402
 from module.appzugang.dienst import AppZugangDienst  # noqa: E402
-from module.speicher.dienst import SpeicherDienst  # noqa: E402
+from module.speicher.dienst import speicher_aus_einstellungen  # noqa: E402
 
 
 async def konto_id(pool, name: str):
@@ -40,7 +39,7 @@ async def laufen(konto: str, app: str, datei: Path, erneuern: bool) -> int:
     pool = AsyncConnectionPool(EINSTELLUNGEN.dsn, min_size=1, max_size=2, open=False)
     await pool.open()
     try:
-        speicher = SpeicherDienst(pool, FilesystemBlobStore(EINSTELLUNGEN.objekt_pfad))
+        speicher = speicher_aus_einstellungen(pool)
         dienst = AppZugangDienst(pool, speicher)
         benutzer = await konto_id(pool, konto)
         vorhanden = next((z for z in await dienst.liste(benutzer) if z["app"].lower() == app.lower()), None)

@@ -4,7 +4,8 @@ geraet: [pi]
 abhaengigkeiten: []
 daten:
   - "Pi: Datenbank (PostgreSQL in Docker, Volume pgdata des Projekts aus `COMPOSE_PROJECT_NAME` der .env, unter /var/lib/docker auf der Systemplatte)"
-  - "Pi: Dateipool {{umgebung:KELLERWOLKE_OBJEKT_PFAD}} auf der externen Platte (inhaltsadressierte Blöcke aller Konten)"
+  - "Pi: Dateipool Haupt {{umgebung:KELLERWOLKE_OBJEKT_PFAD}} auf der externen Platte (inhaltsadressierte Blöcke aller Konten, große Dateien)"
+  - "Pi: Dateipool Schnell {{umgebung:KELLERWOLKE_SCHNELL_PFAD}} auf der SSD (kleine Blöcke, Bilder, JSON, NFO, Untertitel; KW-17)"
   - "Pi: {{wurzel}}/data mit Vorschaubildern, Teilen laufender Uploads und dem Zertifikat (abgeleitet bzw. neu ausstellbar)"
 sicherung:
   - "Datenbank: tools/pi/sichern.sh legt gepackte Auszüge `kellerwolke_db_backup_<Zeit>.sql.gz` in {{wurzel}}/sicherungen ab, wöchentlich (cron, Zeile unter Sicherung und Rückspielen) und vor jedem Ausrollen, wenn die jüngste älter als 24 Stunden ist; nie ohne Änderung, höchstens drei Stände. Das Werkzeug Sicherungen holt sie täglich nach ~/Sicherungen/kellerwolke/pi. Ältere Auszüge aus der Zeit davor liegen lose neben dem Ordner {{wurzel}} und werden nicht aufgeräumt"
@@ -38,6 +39,18 @@ ohne TLS leitet nur auf diese Adresse um, das Backend lauscht nur auf dem Pi sel
 (`KELLERWOLKE_BIND=127.0.0.1`), und die Datenbank ist ebenfalls nur dort erreichbar ({{port:datenbank}} an
 127.0.0.1). Apps brauchen deshalb die Hausstelle als Zertifikatsstelle (bei Apps mit Appkern
 `<KENNUNG>_CA_DATEI`).
+
+Der Dateipool hat zwei Speicherklassen (KW-17): Haupt {{umgebung:KELLERWOLKE_OBJEKT_PFAD}} auf den großen Platten
+und Schnell {{umgebung:KELLERWOLKE_SCHNELL_PFAD}} auf der SSD. Je Block steht in der Datenbank, wo er liegt
+(`blob.ort`). Die Regel steht an einer Stelle (`backend/app/speicherklassen.py`) und nimmt ihre Werte aus der `.env`:
+kleiner als `KELLERWOLKE_SCHNELL_GRENZE` (16 MiB) oder eine der `KELLERWOLKE_SCHNELL_ENDUNGEN` (Bilder, JSON, NFO,
+Untertitel) geht auf Schnell, alles andere auf Haupt. Ohne angekündigte Größe beginnt ein Upload auf Schnell und zieht
+beim Überschreiten der Grenze nach Haupt um. Auf Schnell bleibt immer `KELLERWOLKE_SCHNELL_RESERVE` frei; darunter
+oder ohne Schnell schreibt alles nach Haupt. Lesen sucht am vermerkten Ort, sonst in der anderen Klasse; die Apps
+merken davon nichts. Füllstand je Klasse und den Umzug zwischen ihnen zeigt Einstellungen, Speicherorte: ein Block
+nach dem anderen kopieren, Prüfsumme der Kopie bestätigen, `blob.ort` umstellen, erst dann die alte Kopie entfernen;
+gedrosselt (`KELLERWOLKE_UMZUG_BYTES_PRO_S`, `KELLERWOLKE_UMZUG_DATEIEN_PRO_S`), pausierbar, nach einem Neustart geht
+er weiter.
 
 ## Was sie braucht
 
@@ -141,13 +154,18 @@ zeigt die Meldung des Laufs.
 
 Dateipool: keine Sicherung (Stand 24.10.2026). Die Blöcke liegen unter {{umgebung:KELLERWOLKE_OBJEKT_PFAD}} nach ihrer Prüfsumme;
 solange Platte und ein Auszug der Datenbank da sind, holt `python3 tools/recovery.py --ausgabe <ordner>` den Dateibaum
-jedes Kontos auch ohne laufende App heraus. Ohne die Platte sind die Dateien verloren.
+jedes Kontos auch ohne laufende App heraus (sucht in Haupt und Schnell aus der `.env`, sonst `--objekte` je Pool). Ohne die Platte sind die Dateien verloren.
 
 Zertifikat und `.env`: das Zertifikat stellt `tools/zertifikat.sh` jederzeit neu aus; die `.env` gehört in die
 Sicherung des Pi (siehe [[Grundlage Pi]]).
 
 ## Wenn etwas klemmt
 
+- Der Umzug zwischen den Speicherklassen steht auf "Angehalten": die Meldung nennt den Grund (Speicher nicht
+  erreichbar, Schnell bis auf die Reserve voll, viele Fehler hintereinander). Ursache beheben, dann Fortsetzen;
+  übersprungene Blöcke nennt `journalctl -u kellerwolke-backend | grep kellerwolke.umzug`. Probe:
+  `curl -s -H "X-Kellerwolke-Sitzung: <Sitzung eines Admins>" {{adresse}}/api/v1/admin/speicherklassen` nennt beide
+  Klassen mit `verfuegbar: true`, und `umzug.offen` ist 0, wenn alles in seiner Klasse liegt.
 - Die Kellerwolke startet nicht und meldet den Pool: die externe Platte ist nicht eingehängt. Mit
   `KELLERWOLKE_POOL_MUSS_EXTERN` legt sie den Pool nie ersatzweise auf die Systemplatte; Platte einhängen
   (siehe [[Grundlage Pi]]), dann `sudo systemctl restart kellerwolke-backend`.

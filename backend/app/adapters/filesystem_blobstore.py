@@ -114,13 +114,11 @@ class FilesystemBlobStore:
         Liefert (hash, neu_geschrieben, groesse).
         """
         self._sichern()
-        basis = self.wurzel / benutzer_id
-        basis.mkdir(parents=True, exist_ok=True)
         hasher = hashlib.sha256()
         groesse = 0
-        fd, tmp = tempfile.mkstemp(dir=str(basis))
+        f, tmp = self.temp_anlegen(benutzer_id)
         try:
-            with os.fdopen(fd, "wb") as f:
+            with f:
                 while True:
                     brocken = quelle.read(stueck)
                     if not brocken:
@@ -135,20 +133,44 @@ class FilesystemBlobStore:
                 f.flush()
                 os.fsync(f.fileno())
             blob_hash = hasher.hexdigest()
-            ziel = self._pfad(benutzer_id, blob_hash)
-            if ziel.exists():
-                os.unlink(tmp)  # Dedup: Block ist schon da
-                return blob_hash, False, groesse
-            ziel.parent.mkdir(parents=True, exist_ok=True)
-            os.replace(tmp, ziel)
-            self._verzeichnis_fsync(ziel.parent)
-            return blob_hash, True, groesse
+            return blob_hash, self.uebernehmen(benutzer_id, tmp, blob_hash), groesse
         except BaseException:
-            try:
-                os.unlink(tmp)
-            except FileNotFoundError:
-                pass
+            self.temp_verwerfen(tmp)
             raise
+
+    # --- Bausteine fuer Schreiber, die selbst entscheiden (Speicherklassen, Umzug) ---------------------------------
+
+    def temp_anlegen(self, benutzer_id: str):
+        """Offene temporaere Datei im Benutzerordner des Pools (gleiches Dateisystem wie das Ziel, das spaetere
+        Umbenennen ist atomar) und ihr Pfad. Der Aufrufer schreibt, fsynct und schliesst sie, dann uebernehmen() oder
+        temp_verwerfen()."""
+        basis = self.wurzel / benutzer_id
+        basis.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=str(basis))
+        return os.fdopen(fd, "wb"), Path(tmp)
+
+    def uebernehmen(self, benutzer_id: str, tmp, blob_hash: str) -> bool:
+        """Macht die fertige temporaere Datei zum Block blob_hash. False, wenn er schon da war (Dedup); dann
+        verschwindet die temporaere Datei."""
+        ziel = self._pfad(benutzer_id, blob_hash)
+        if ziel.exists():
+            os.unlink(tmp)
+            return False
+        ziel.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(tmp, ziel)
+        self._verzeichnis_fsync(ziel.parent)
+        return True
+
+    @staticmethod
+    def temp_verwerfen(tmp) -> None:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+
+    def datei(self, benutzer_id: str, blob_hash: str) -> Path:
+        """Pfad des Blocks, ob es ihn gibt oder nicht (ohne Pruefung der Marke)."""
+        return self._pfad(benutzer_id, blob_hash)
 
     @staticmethod
     def _verzeichnis_fsync(ordner: Path) -> None:

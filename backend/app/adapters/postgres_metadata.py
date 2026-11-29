@@ -518,19 +518,25 @@ class PostgresMetadataRepository:
         )
 
     async def chunks(self, version_id):
+        """Teile einer Version mit der Speicherklasse ihres Blocks (ort, None wenn der Block keine Zeile hat)."""
         return await self._alle(
-            "SELECT * FROM chunk WHERE version_id=%s ORDER BY reihenfolge",
+            "SELECT c.*, b.ort FROM chunk c JOIN version v ON v.id = c.version_id "
+            "JOIN knoten k ON k.id = v.knoten_id "
+            "LEFT JOIN blob b ON b.besitzer_id = k.besitzer_id AND b.hash = c.blob_hash "
+            "WHERE c.version_id=%s ORDER BY c.reihenfolge",
             (version_id,),
         )
 
     # --- Blob-Refcount (Dedup pro Nutzer) -------------------------------------
 
-    async def blob_erhoehen(self, besitzer_id, blob_hash, groesse):
+    async def blob_erhoehen(self, besitzer_id, blob_hash, groesse, ort="haupt"):
+        """Neuer Block mit seiner Speicherklasse, oder ein weiterer Verweis auf einen vorhandenen (ort bleibt, wo
+        er ist; der Speicher legt gleichen Inhalt nie in eine zweite Klasse)."""
         row = await self._eine(
-            "INSERT INTO blob (besitzer_id, hash, groesse, refcount) VALUES (%s,%s,%s,1) "
+            "INSERT INTO blob (besitzer_id, hash, groesse, refcount, ort) VALUES (%s,%s,%s,1,%s) "
             "ON CONFLICT (besitzer_id, hash) DO UPDATE SET refcount = blob.refcount + 1 "
             "RETURNING refcount",
-            (besitzer_id, blob_hash, groesse),
+            (besitzer_id, blob_hash, groesse, ort),
         )
         return row["refcount"]
 
@@ -540,10 +546,78 @@ class PostgresMetadataRepository:
             (besitzer_id, blob_hash),
         )
 
+    # --- Speicherklassen (KW-17) ------------------------------------------------------------------------------
+
+    async def schnellspeicher_holen(self):
+        return await self._eine("SELECT pfad, marker FROM schnellspeicher WHERE id = 1")
+
+    async def schnellspeicher_setzen(self, pfad, marker):
+        await self.conn.execute(
+            "INSERT INTO schnellspeicher (id, pfad, marker) VALUES (1, %s, %s) "
+            "ON CONFLICT (id) DO UPDATE SET pfad = EXCLUDED.pfad, marker = EXCLUDED.marker, geaendert_am = now()",
+            (pfad, marker),
+        )
+
+    async def klassen_belegung(self):
+        """Blöcke und Bytes je Speicherklasse (nur verwendete Blöcke)."""
+        return await self._alle(
+            "SELECT ort, count(*) AS bloecke, coalesce(sum(groesse), 0) AS bytes FROM blob "
+            "WHERE refcount > 0 GROUP BY ort"
+        )
+
+    async def umzug_offen(self, grenze, endungen_regex, ausser=(), anzahl=200):
+        """Blöcke, die nicht in ihrer Klasse nach der Regel liegen (kleine zuerst), und wie viele es insgesamt sind.
+        Ein Block gehört auf schnell, wenn er kleiner als grenze ist oder eine Datei mit passender Endung (in
+        irgendeiner Version) ihn verwendet. ausser: (besitzer_id, hash)-Paare, die dieser Lauf schon nicht konnte."""
+        sql = (
+            "WITH typ AS ("
+            "  SELECT DISTINCT k.besitzer_id, c.blob_hash FROM knoten k "
+            "  JOIN version v ON v.knoten_id = k.id JOIN chunk c ON c.version_id = v.id "
+            "  WHERE %(re)s::text IS NOT NULL AND k.name ~* %(re)s), "
+            "soll AS ("
+            "  SELECT b.besitzer_id, b.hash, b.groesse, b.ort, "
+            "    CASE WHEN b.groesse < %(grenze)s OR t.blob_hash IS NOT NULL THEN 'schnell' ELSE 'haupt' END AS soll "
+            "  FROM blob b LEFT JOIN typ t ON t.besitzer_id = b.besitzer_id AND t.blob_hash = b.hash "
+            "  WHERE b.refcount > 0) "
+            "SELECT besitzer_id, hash, groesse, ort, soll, count(*) OVER () AS gesamt, "
+            "  sum(groesse) OVER () AS gesamt_bytes "
+            "FROM soll WHERE soll <> ort "
+            "  AND NOT ((besitzer_id::text || ':' || hash) = ANY(%(ausser)s)) "
+            "ORDER BY groesse, hash LIMIT %(anzahl)s"
+        )
+        return await self._alle(sql, {
+            "re": endungen_regex, "grenze": grenze, "anzahl": anzahl,
+            "ausser": [f"{b}:{h}" for b, h in ausser],
+        })
+
+    async def blob_ort_umstellen(self, besitzer_id, blob_hash, von, nach) -> bool:
+        """Stellt den Ort eines Blocks um, nur wenn er noch am erwarteten Ort steht und verwendet wird. False heißt:
+        inzwischen gelöscht oder anders umgestellt, dann wird nichts entfernt."""
+        row = await self._eine(
+            "UPDATE blob SET ort = %s WHERE besitzer_id = %s AND hash = %s AND ort = %s AND refcount > 0 "
+            "RETURNING hash",
+            (nach, besitzer_id, blob_hash, von),
+        )
+        return row is not None
+
+    async def umzug_wunsch(self):
+        row = await self._eine("SELECT zustand FROM speicher_umzug WHERE id = 1")
+        return row["zustand"] if row else None
+
+    async def umzug_wunsch_setzen(self, zustand):
+        if zustand is None:
+            await self.conn.execute("DELETE FROM speicher_umzug WHERE id = 1")
+            return
+        await self.conn.execute(
+            "INSERT INTO speicher_umzug (id, zustand) VALUES (1, %s) "
+            "ON CONFLICT (id) DO UPDATE SET zustand = EXCLUDED.zustand, geaendert_am = now()",
+            (zustand,),
+        )
+
     async def alle_blobs(self):
         """Soll-Zustand des Pools: jeder Block, den die DB kennt (fuer den
         Konsistenzabgleich mit den physisch vorhandenen Dateien)."""
-        return await self._alle("SELECT besitzer_id, hash, groesse FROM blob")
+        return await self._alle("SELECT besitzer_id, hash, groesse, ort FROM blob")
 
     # --- Journal (Sync-Vorbereitung) ------------------------------------------
 

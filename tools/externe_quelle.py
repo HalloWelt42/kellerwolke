@@ -18,9 +18,8 @@ sys.path.insert(0, str(WURZEL / "backend"))
 from psycopg.rows import dict_row  # noqa: E402
 from psycopg_pool import AsyncConnectionPool  # noqa: E402
 
-from app.adapters.filesystem_blobstore import FilesystemBlobStore  # noqa: E402
 from app.config import EINSTELLUNGEN  # noqa: E402
-from module.speicher.dienst import SpeicherDienst  # noqa: E402
+from module.speicher.dienst import speicher_aus_einstellungen  # noqa: E402
 
 
 async def konto_id(pool, name: str):
@@ -54,7 +53,7 @@ async def laufen(konto: str, name: str, pfad: Path) -> int:
         if schon:
             print(f"Externe Quelle {schon} gibt es für {konto} schon; nichts geändert")
             return 0
-        speicher = SpeicherDienst(pool, FilesystemBlobStore(EINSTELLUNGEN.objekt_pfad))
+        speicher = speicher_aus_einstellungen(pool)
         await speicher.externe_quelle_anlegen(besitzer, None, name, str(pfad))
     finally:
         await pool.close()

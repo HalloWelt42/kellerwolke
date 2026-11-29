@@ -57,6 +57,10 @@ def hole_uploads(request: Request):
     return request.app.state.uploads
 
 
+def hole_umzug(request: Request):
+    return request.app.state.umzug
+
+
 def hole_geraete(request: Request):
     return request.app.state.geraete
 

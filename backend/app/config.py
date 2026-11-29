@@ -88,6 +88,21 @@ class Einstellungen:
     teile_tage: int = _zahl("KELLERWOLKE_TEILE_TAGE", 7)
     # ffmpeg für Standbilder aus Videos; leer heißt: im Suchpfad suchen, fehlt es, gibt es nur das Film-Symbol.
     ffmpeg: str = _text("KELLERWOLKE_FFMPEG", "")
+    # Speicherklassen (KW-17): Haupt ist der Objekt-Pool oben (große Platten), Schnell ein zweiter Pool auf der SSD.
+    # Leer heißt: keine Schnell-Klasse, alles liegt auf Haupt. Die Regel, was auf Schnell gehört, steht in
+    # app/speicherklassen.py und nimmt ihre Werte von hier.
+    schnell_pfad: str = _text("KELLERWOLKE_SCHNELL_PFAD", "")
+    # Kleiner als das (Bytes) geht auf Schnell; Dateien mit einer der Endungen immer (Bilder, JSON, NFO, Untertitel).
+    schnell_grenze: int = _zahl("KELLERWOLKE_SCHNELL_GRENZE", 16 * 1024 * 1024)
+    schnell_endungen: str = _text(
+        "KELLERWOLKE_SCHNELL_ENDUNGEN",
+        "jpg jpeg png webp gif avif heic heif bmp tif tiff svg ico json nfo srt vtt ass ssa sub idx sup",
+    )
+    # So viel bleibt auf der Schnell-Platte immer frei; darunter schreibt alles nach Haupt und der Umzug hält an.
+    schnell_reserve: int = _zahl("KELLERWOLKE_SCHNELL_RESERVE", 50_000_000_000)
+    # Drossel des Umzugs zwischen den Klassen: höchstens so viele Bytes und Dateien je Sekunde, eine nach der anderen.
+    umzug_bytes_pro_s: int = _zahl("KELLERWOLKE_UMZUG_BYTES_PRO_S", 20_000_000)
+    umzug_dateien_pro_s: int = _zahl("KELLERWOLKE_UMZUG_DATEIEN_PRO_S", 20)
 
     @property
     def dsn(self) -> str:

@@ -5,8 +5,9 @@
   import Modal from "./Modal.svelte";
   import Geraete from "./Geraete.svelte";
   import Zugaenge from "./Zugaenge.svelte";
+  import Speicherklassen from "./Speicherklassen.svelte";
   import { verwaltung, verwaltungSchliessen, verwaltungsSeite } from "./verwaltung.svelte";
-  import type { Benutzer, SpeicherStatus } from "./types";
+  import type { Benutzer } from "./types";
   import { groesseText } from "./format";
   import { auth } from "./auth.svelte";
 
@@ -92,18 +93,11 @@
   }
 
   // --- Speicherorte ---------------------------------------------------------
-  let status = $state<SpeicherStatus | null>(null);
-  const prozent = $derived(
-    status && status.gesamt ? Math.min(100, Math.round((status.benutzt / status.gesamt) * 100)) : 0,
-  );
+  // Füllstand je Speicherklasse zeigt Speicherklassen.svelte; nach Verschieben oder Aufräumen neu laden.
+  let klassenAnsicht = $state<ReturnType<typeof Speicherklassen> | null>(null);
   async function ladeStatus() {
-    try {
-      status = await api.speicherStatus();
-    } catch {
-      // optional
-    }
+    await klassenAnsicht?.laden();
   }
-  ladeStatus();
 
   // Datenablage verschieben
   let zielPfad = $state("");
@@ -332,36 +326,12 @@
         Wo Kellerwolke die Dateien physisch ablegt. Die Datenablage ist vom Projekt getrennt und
         soll auf eine eigene/große Platte verschiebbar sein.
       </p>
-      <div class="karte">
-        <h2><i class="fa-solid fa-hard-drive"></i> Aktueller Speicherort</h2>
-        {#if status}
-          <div class="speicherort">
-            <div class="so-icon"><i class="fa-solid fa-hard-drive"></i></div>
-            <div class="so-haupt">
-              <div class="so-kopf">
-                <span class="so-name">Objekt-Pool</span>
-                <span class="marke-std">Standard</span>
-              </div>
-              <div class="so-pfad">{status.ort ?? "-"}</div>
-              <div class="so-bar">
-                <div class="balken"><span style="width: {prozent}%"></span></div>
-                <span class="text">
-                  {groesseText(status.benutzt)} durch Kellerwolke{status.gesamt
-                    ? ` · ${groesseText(status.frei ?? 0)} frei von ${groesseText(status.gesamt)}`
-                    : ""}
-                </span>
-              </div>
-            </div>
-          </div>
-        {:else}
-          <p class="karte-unter">Lädt ...</p>
-        {/if}
-      </div>
+      <Speicherklassen bind:this={klassenAnsicht} />
 
       <div class="karte">
         <h2><i class="fa-solid fa-arrow-right-arrow-left"></i> Datenablage verschieben</h2>
         <p class="karte-unter">
-          Kopiert alle Daten auf einen anderen Pfad (z.B. eine große Platte), stellt um und entfernt
+          Kopiert die Klasse Haupt auf einen anderen Pfad (z.B. eine große Platte), stellt um und entfernt
           dann die alte Ablage. Läuft im Hintergrund; die Datenbank und das Projekt bleiben am Ort.
         </p>
         {#if verschiebung && verschiebung.status === "laeuft"}

@@ -19,16 +19,19 @@ from pathlib import Path
 
 from app.adapters.externe_quelle import DateibaumQuelle
 from app.adapters.filesystem_blobstore import FilesystemBlobStore
+from app.adapters.klassen_blobstore import Abgelegt, KlassenBlobStore
 from app.adapters.postgres_metadata import PostgresMetadataRepository
 from app.config import EINSTELLUNGEN
 from app.inhaltstyp import inhaltstyp_aus_name
 from app.io_pool import im_thread
 from app.ports import AufraeumenVerweigert, SpeicherNichtVerfuegbar
+from app.speicherklassen import HAUPT, SCHNELL, Klassenregel
 from module.speicher import begleiter, verweise
 from module.speicher.begleiter import GruppeKonflikt
 from module.speicher.verweise import VerweisUngueltig
 
 log = logging.getLogger("kellerwolke.papierkorb")
+log_klassen = logging.getLogger("kellerwolke.speicherklassen")
 
 
 @dataclass(frozen=True)
@@ -141,7 +144,7 @@ def _auf_systemplatte(pfad) -> bool:
         return False
 
 
-def _pool_pruefen_fs(wurzel, soll, tief):
+def _pool_pruefen_fs(wurzeln, soll, tief):
     """Vergleicht den physischen Pool mit dem Soll-Zustand (Liste von
     {besitzer_id, hash, groesse} aus der DB). Laeuft im Thread, weil er ueber die
     ganze Platte geht. Liefert:
@@ -150,14 +153,18 @@ def _pool_pruefen_fs(wurzel, soll, tief):
       fehlend     - in der DB, aber nicht auf der Platte (echter Verlust).
       beschaedigt - nur bei tief: Inhalt passt nicht zum Hash (Bitfaeule).
     Layout: <wurzel>/<benutzer_id>/<hh>/<hash>. Die Marker-Datei am Wurzel liegt
-    nicht in einem Benutzerordner und wird so automatisch uebersprungen."""
-    wurzel_p = Path(wurzel)
+    nicht in einem Benutzerordner und wird so automatisch uebersprungen. wurzeln
+    sind die Pools aller Speicherklassen: ein Block zaehlt als da, wenn er in
+    irgendeiner liegt (KW-17)."""
+    if isinstance(wurzeln, (str, Path)):
+        wurzeln = [wurzeln]
     soll_map = {(str(b["besitzer_id"]), b["hash"]): int(b["groesse"]) for b in soll}
     gesehen = set()
     verwaist = []
     beschaedigt = []
     geprueft = 0
-    for benutzer_dir in (wurzel_p.iterdir() if wurzel_p.is_dir() else []):
+    benutzer_dirs = [d for w in map(Path, wurzeln) if w.is_dir() for d in w.iterdir()]
+    for benutzer_dir in benutzer_dirs:
         if not benutzer_dir.is_dir():
             continue
         benutzer = benutzer_dir.name
@@ -253,10 +260,55 @@ class DateiStand:
         return self.knoten["etag"]
 
 
+def erwartete_groesse(quelle) -> int | None:
+    """Was eine Quelle noch liefern wird, soweit bekannt: angekündigt (laenge, etwa aus Content-Length) oder bei einer
+    echten Datei Größe minus Leseposition. None, wenn es sich nicht feststellen lässt (KW-17)."""
+    laenge = getattr(quelle, "laenge", None)
+    if isinstance(laenge, int) and laenge >= 0:
+        return laenge
+    try:
+        if not quelle.seekable():
+            return None
+        pos = quelle.tell()
+        ende = quelle.seek(0, os.SEEK_END)
+        quelle.seek(pos)
+        return max(ende - pos, 0)
+    except (AttributeError, OSError, ValueError, io.UnsupportedOperation):
+        return None
+
+
+def _platte(wurzel):
+    """Gesamt- und Freiplatz des Datentraegers unter wurzel. Faellt auf den naechsten vorhandenen Ueberordner
+    zurueck."""
+    pfad = str(wurzel or "") or "."
+    while pfad and not os.path.exists(pfad):
+        eltern = os.path.dirname(pfad)
+        if eltern == pfad:
+            break
+        pfad = eltern
+    try:
+        du = shutil.disk_usage(pfad or "/")
+        return du.total, du.free
+    except OSError:
+        return None, None
+
+
+def speicher_aus_einstellungen(pool) -> "SpeicherDienst":
+    """Der Speicher, wie die Einstellungen ihn beschreiben: Haupt-Pool und, wenn eingestellt, Schnell-Pool (KW-17).
+    Danach einrichten() aufrufen. Eine Stelle für die App und alle Werkzeuge."""
+    schnell = FilesystemBlobStore(EINSTELLUNGEN.schnell_pfad) if EINSTELLUNGEN.schnell_pfad else None
+    return SpeicherDienst(pool, FilesystemBlobStore(EINSTELLUNGEN.objekt_pfad), schnell)
+
+
 class SpeicherDienst:
-    def __init__(self, pool, blobstore) -> None:
+    def __init__(self, pool, haupt, schnell=None, regel: Klassenregel | None = None,
+                 reserve: int | None = None) -> None:
+        """haupt ist der Objekt-Pool (Tabelle speicherort), schnell wahlweise der zweite auf der SSD (KW-17); Regel
+        und Reserve kommen ohne Angabe aus den Einstellungen."""
         self.pool = pool
-        self.blobstore = blobstore
+        self.blobstore = KlassenBlobStore(
+            haupt, schnell, regel or Klassenregel.aus_einstellungen(EINSTELLUNGEN),
+            EINSTELLUNGEN.schnell_reserve if reserve is None else reserve)
         # Stand der laufenden Datenablage-Verschiebung (in-memory, fuer Polling).
         self.verschiebung = {"status": "leer", "kopiert": 0, "gesamt": 0, "ziel": None,
                              "fehler": None}
@@ -264,17 +316,25 @@ class SpeicherDienst:
     def _datentraeger(self):
         """Gesamt- und Freiplatz des Datentraegers, auf dem der Objekt-Pool
         liegt. Faellt auf den naechsten vorhandenen Ueberordner zurueck."""
-        pfad = str(getattr(self.blobstore, "wurzel", "")) or "."
-        while pfad and not os.path.exists(pfad):
-            eltern = os.path.dirname(pfad)
-            if eltern == pfad:
-                break
-            pfad = eltern
-        try:
-            du = shutil.disk_usage(pfad or "/")
-            return du.total, du.free
-        except OSError:
-            return None, None
+        return _platte(self.blobstore.haupt.wurzel)
+
+    async def klassen_stand(self) -> list[dict]:
+        """Füllstand je Speicherklasse: Pfad, erreichbar, Blöcke und Bytes laut Datenbank, Platz der Platte."""
+        async with self.pool.connection() as conn:
+            belegung = {r["ort"]: r for r in await PostgresMetadataRepository(conn).klassen_belegung()}
+        stand = []
+        for ort, store in self.blobstore.klassen().items():
+            try:
+                da = await im_thread(store.verfuegbar, timeout=EINSTELLUNGEN.io_timeout)
+            except SpeicherNichtVerfuegbar:
+                da = False
+            gesamt, frei = (await asyncio.to_thread(_platte, store.wurzel)) if da else (None, None)
+            b = belegung.get(ort) or {}
+            stand.append({"klasse": ort, "pfad": str(store.wurzel), "verfuegbar": da,
+                          "bloecke": int(b.get("bloecke") or 0), "bytes": int(b.get("bytes") or 0),
+                          "gesamt": gesamt, "frei": frei,
+                          "reserve": self.blobstore.reserve if ort == SCHNELL else None})
+        return stand
 
     async def speicher_status(self, besitzer_id):
         async with self.pool.connection() as conn:
@@ -289,7 +349,7 @@ class SpeicherDienst:
             gesamt, frei = None, None
         status["gesamt"] = gesamt
         status["frei"] = frei
-        status["ort"] = str(getattr(self.blobstore, "wurzel", "")) or None
+        status["ort"] = str(self.blobstore.haupt.wurzel) or None
         status["verfuegbar"] = verfuegbar
         return status
 
@@ -366,8 +426,8 @@ class SpeicherDienst:
         async with self.pool.connection() as conn:
             repo = PostgresMetadataRepository(conn)
             soll = await repo.alle_blobs()
-        wurzel = str(getattr(self.blobstore, "wurzel", ""))
-        return await asyncio.to_thread(_pool_pruefen_fs, wurzel, soll, tief)
+        wurzeln = [str(s.wurzel) for s in self.blobstore.klassen().values()]
+        return await asyncio.to_thread(_pool_pruefen_fs, wurzeln, soll, tief)
 
     async def pool_aufraeumen(self) -> dict:
         """Entfernt verwaiste Bloecke und gibt den Platz zurueck. Re-scannt und
@@ -408,7 +468,7 @@ class SpeicherDienst:
         async with self.pool.connection() as conn:
             repo = PostgresMetadataRepository(conn)
             row = await repo.speicherort_holen()
-            return row["pfad"] if row else str(self.blobstore.wurzel)
+            return row["pfad"] if row else str(self.blobstore.haupt.wurzel)
 
     # --- Nicht-blockierende Blob-Ein-/Ausgabe --------------------------------
     # Jeder Plattenzugriff laeuft im Thread-Pool mit Zeitlimit, damit eine
@@ -418,31 +478,34 @@ class SpeicherDienst:
         z = EINSTELLUNGEN.io_timeout
         return z + (groesse / EINSTELLUNGEN.io_min_durchsatz if groesse else 0)
 
-    async def blob_put(self, benutzer_id: str, daten: bytes):
+    async def blob_put(self, benutzer_id: str, daten: bytes, name: str | None = None) -> Abgelegt:
         return await im_thread(
-            self.blobstore.put, benutzer_id, daten, timeout=self._io_timeout(len(daten))
+            self.blobstore.ablegen, benutzer_id, daten, name, timeout=self._io_timeout(len(daten))
         )
 
-    async def blob_put_strom(self, benutzer_id: str, quelle, max_bytes: int = 0):
-        """Streamendes Ablegen. Die Groesse ist vorab unbekannt, deshalb wird das
-        Zeitlimit auf die erlaubte Obergrenze bemessen - eine grosse Datei darf
+    async def blob_put_strom(self, benutzer_id: str, quelle, max_bytes: int = 0, name: str | None = None,
+                             groesse: int | None = None) -> Abgelegt:
+        """Streamendes Ablegen in die Speicherklasse nach Name und erwarteter Groesse (KW-17). Die Groesse ist
+        vorab oft unbekannt, deshalb wird das Zeitlimit auf die erlaubte Obergrenze bemessen - eine grosse Datei darf
         lange dauern, ohne dass die Wache zuschlaegt."""
+        if groesse is None:
+            groesse = erwartete_groesse(quelle)
         return await im_thread(
-            self.blobstore.put_strom, benutzer_id, quelle, max_bytes,
+            self.blobstore.ablegen_strom, benutzer_id, quelle, max_bytes, name, groesse,
             timeout=self._io_timeout(max_bytes or EINSTELLUNGEN.max_upload),
         )
 
-    async def blob_get(self, benutzer_id: str, blob_hash: str, groesse: int = 0) -> bytes:
+    async def blob_get(self, benutzer_id: str, blob_hash: str, groesse: int = 0, ort: str | None = None) -> bytes:
         return await im_thread(
-            self.blobstore.get, benutzer_id, blob_hash, timeout=self._io_timeout(groesse)
+            self.blobstore.get, benutzer_id, blob_hash, ort, timeout=self._io_timeout(groesse)
         )
 
     async def blob_get_bereich(self, benutzer_id: str, blob_hash: str, start: int,
-                               laenge: int) -> bytes:
-        """Nur den Ausschnitt holen. Das Zeitlimit bemisst sich an der Ausschnitts-
-        groesse, nicht an der Datei - ein kleiner Sprung bleibt schnell."""
+                               laenge: int, ort: str | None = None) -> bytes:
+        """Nur den Ausschnitt holen, am vermerkten Ort (sonst in der anderen Klasse). Das Zeitlimit bemisst sich an
+        der Ausschnittsgroesse, nicht an der Datei - ein kleiner Sprung bleibt schnell."""
         return await im_thread(
-            self.blobstore.get_bereich, benutzer_id, blob_hash, start, laenge,
+            self.blobstore.get_bereich, benutzer_id, blob_hash, start, laenge, ort,
             timeout=self._io_timeout(max(laenge, 0)),
         )
 
@@ -478,7 +541,7 @@ class SpeicherDienst:
             row = await repo.speicherort_holen()
 
         if row and row.get("marker"):
-            self.blobstore.setze_wurzel(row["pfad"], row["marker"])
+            self.blobstore.haupt.setze_wurzel(row["pfad"], row["marker"])
             return row["pfad"]
 
         pfad = row["pfad"] if row else standard
@@ -492,7 +555,7 @@ class SpeicherDienst:
         except SpeicherNichtVerfuegbar:
             vorhanden = None
         if vorhanden and row:
-            self.blobstore.setze_wurzel(pfad, vorhanden)
+            self.blobstore.haupt.setze_wurzel(pfad, vorhanden)
             async with self.pool.connection() as conn:
                 async with conn.transaction():
                     await PostgresMetadataRepository(conn).speicherort_setzen(pfad, vorhanden)
@@ -505,7 +568,7 @@ class SpeicherDienst:
             )
 
         if EINSTELLUNGEN.pool_muss_extern and _auf_systemplatte(pfad):
-            self.blobstore.setze_wurzel(pfad, None)
+            self.blobstore.haupt.setze_wurzel(pfad, None)
             print(
                 f"[kellerwolke] Pool-Pfad {pfad} liegt auf der Systemplatte und "
                 "KELLERWOLKE_POOL_MUSS_EXTERN ist gesetzt - Einrichtung verschoben, "
@@ -515,9 +578,9 @@ class SpeicherDienst:
             return pfad
 
         marker = str(uuid.uuid4())
-        self.blobstore.setze_wurzel(pfad, marker)
+        self.blobstore.haupt.setze_wurzel(pfad, marker)
         try:
-            self.blobstore.marker_schreiben(marker)
+            self.blobstore.haupt.marker_schreiben(marker)
         except OSError:
             # Platte doch nicht beschreibbar/da -> nicht in der DB festschreiben,
             # beim naechsten Start erneut versuchen.
@@ -526,6 +589,42 @@ class SpeicherDienst:
             async with conn.transaction():
                 repo = PostgresMetadataRepository(conn)
                 await repo.speicherort_setzen(pfad, marker)
+        return pfad
+
+    async def einrichten(self) -> None:
+        """Beim Start: beide Speicherklassen aus der Datenbank konfigurieren (oder erstmals einrichten)."""
+        await self.speicher_initialisieren(EINSTELLUNGEN.objekt_pfad)
+        await self.schnell_initialisieren()
+
+    async def schnell_initialisieren(self) -> str | None:
+        """Beim Start: Pool der Klasse Schnell einrichten (KW-17), nach denselben Regeln wie Haupt. Quelle der
+        Wahrheit ist die Zeile in schnellspeicher; beim ersten Mal wird am eingestellten Pfad erst die Marken-Datei
+        geschrieben, dann die Zeile. Liegt dort schon ein Pool, den die Datenbank nicht kennt, startet die Kellerwolke
+        nicht (Datenbank verloren oder falsch angebunden), statt ihn als neu zu behandeln. Ohne Schnell-Klasse None."""
+        schnell = self.blobstore.schnell
+        if schnell is None:
+            return None
+        async with self.pool.connection() as conn:
+            row = await PostgresMetadataRepository(conn).schnellspeicher_holen()
+        if row:
+            if os.path.abspath(row["pfad"]) != os.path.abspath(schnell.wurzel):
+                log_klassen.warning("Schnell-Pool liegt laut Datenbank unter %s, eingestellt ist %s; es gilt die Datenbank",
+                            row["pfad"], schnell.wurzel)
+            schnell.setze_wurzel(row["pfad"], row["marker"])
+            return row["pfad"]
+        pfad = str(schnell.wurzel)
+        vorhanden = await asyncio.to_thread(FilesystemBlobStore.vorhandener_marker, pfad)
+        if vorhanden:
+            raise SystemExit(
+                f"[kellerwolke] Am Schnell-Speicher {pfad} liegt schon ein Pool (Marke {vorhanden}), aber die Datenbank "
+                "kennt ihn nicht: Datenbank leer, verloren oder falsch angebunden. Nichts wird neu eingerichtet."
+            )
+        marker = str(uuid.uuid4())
+        await asyncio.to_thread(schnell.marker_schreiben, marker)
+        async with self.pool.connection() as conn:
+            async with conn.transaction():
+                await PostgresMetadataRepository(conn).schnellspeicher_setzen(pfad, marker)
+        log_klassen.info("Schnell-Pool eingerichtet unter %s", pfad)
         return pfad
 
     async def datenablage_verschieben(self, ziel: str) -> None:
@@ -575,7 +674,7 @@ class SpeicherDienst:
                 async with conn.transaction():
                     repo = PostgresMetadataRepository(conn)
                     await repo.speicherort_setzen(ziel, neuer_marker)
-            self.blobstore.setze_wurzel(ziel, neuer_marker)
+            self.blobstore.haupt.setze_wurzel(ziel, neuer_marker)
             # 4. Waehrend des Kopierens an der Quelle Hinzugekommenes nachziehen
             #    (ueberspringt den schon frischen Marker), dann Quelle entfernen.
             await asyncio.to_thread(_kopiere_pool, quelle, ziel, fort)
@@ -649,20 +748,21 @@ class SpeicherDienst:
     async def datei_hochladen(self, besitzer_id, parent_id, name, daten):
         # 1. Block zuerst auf die Platte (inhaltsadressiert). neu sagt, ob dieser
         #    Aufruf den Block erzeugt hat - wichtig fuer die Kompensation unten.
-        blob_hash, neu = await self.blob_put(str(besitzer_id), daten)
-        return await self._datei_eintragen(
-            besitzer_id, parent_id, name, blob_hash, neu, len(daten)
-        )
+        a = await self.blob_put(str(besitzer_id), daten, name)
+        return await self._datei_eintragen(besitzer_id, parent_id, name, a.hash, a.neu, a.groesse, ort=a.ort)
 
     async def datei_hochladen_strom(self, besitzer_id, parent_id, name, quelle, max_bytes: int = 0,
-                                    bedingung: Bedingung | None = None, pruefsumme: str | None = None):
+                                    bedingung: Bedingung | None = None, pruefsumme: str | None = None,
+                                    groesse: int | None = None):
         """Wie datei_hochladen, nimmt den Inhalt aber als Datei-Objekt und streamt
         ihn auf die Platte - der Speicherbedarf haengt NICHT an der Dateigroesse.
         Mit pruefsumme (sha256, hex) wird nur eingetragen, wenn der Inhalt genau
         diese hat; sonst PruefsummeFalsch und der neue Block verschwindet wieder.
         Liefert (knoten, blob_hash, groesse); Hash und Groesse braucht der Aufrufer
-        fuer die Indizierung, ohne die Bytes festhalten zu muessen."""
-        blob_hash, neu, groesse = await self.blob_put_strom(str(besitzer_id), quelle, max_bytes)
+        fuer die Indizierung, ohne die Bytes festhalten zu muessen. groesse ist die erwartete Groesse (etwa aus
+        Content-Length) fuer die Wahl der Speicherklasse; ohne sie wird sie, wo moeglich, an der Quelle abgelesen."""
+        a = await self.blob_put_strom(str(besitzer_id), quelle, max_bytes, name, groesse)
+        blob_hash, neu, groesse = a.hash, a.neu, a.groesse
         if pruefsumme is not None and blob_hash != pruefsumme:
             if neu:
                 async with self.pool.connection() as conn:
@@ -671,12 +771,12 @@ class SpeicherDienst:
                     await self.blob_delete(str(besitzer_id), blob_hash)
             raise PruefsummeFalsch("Der Inhalt passt nicht zur angegebenen Prüfsumme")
         knoten = await self._datei_eintragen(
-            besitzer_id, parent_id, name, blob_hash, neu, groesse, bedingung
+            besitzer_id, parent_id, name, blob_hash, neu, groesse, bedingung, ort=a.ort
         )
         return knoten, blob_hash, groesse
 
     async def _datei_eintragen(self, besitzer_id, parent_id, name, blob_hash, neu, groesse,
-                               bedingung: Bedingung | None = None):
+                               bedingung: Bedingung | None = None, ort: str = HAUPT):
         """Traegt einen bereits geschriebenen Block als Datei-Version ein. Geteilt
         von der Bytes- und der Strom-Variante, damit Idempotenz, Journal und die
         Kompensation nur an einer Stelle stehen."""
@@ -708,7 +808,7 @@ class SpeicherDienst:
                         aktuell = await repo.version_holen(knoten["aktuelle_version_id"])
                         if aktuell and aktuell["inhalt_hash"] == blob_hash:
                             return await repo.knoten_holen(knoten["id"])
-                    await repo.blob_erhoehen(besitzer_id, blob_hash, groesse)
+                    await repo.blob_erhoehen(besitzer_id, blob_hash, groesse, ort)
                     version = await repo.version_anlegen(knoten["id"], groesse, blob_hash, besitzer_id)
                     await repo.chunk_anlegen(version["id"], 0, blob_hash, groesse)
                     # ETag pro Version (eindeutig), nicht der reine Inhalts-Hash:
@@ -829,7 +929,7 @@ class SpeicherDienst:
             # Auch innerhalb eines Blocks in Häppchen: ein großer Block landet nie am Stück im Speicher.
             while offen < bis:
                 nun = min(stueck, bis - offen)
-                yield await self.blob_get_bereich(stand.eigentuemer, c["blob_hash"], offen, nun)
+                yield await self.blob_get_bereich(stand.eigentuemer, c["blob_hash"], offen, nun, c.get("ort"))
                 offen += nun
 
     async def stand_pfad(self, stand: DateiStand) -> str | None:
@@ -839,7 +939,9 @@ class SpeicherDienst:
         holen = getattr(self.blobstore, "pfad", None)
         if holen is None or len(stand.teile) != 1:
             return None
-        return await im_thread(holen, stand.eigentuemer, stand.teile[0]["blob_hash"], timeout=EINSTELLUNGEN.io_timeout)
+        teil = stand.teile[0]
+        return await im_thread(holen, stand.eigentuemer, teil["blob_hash"], teil.get("ort"),
+                               timeout=EINSTELLUNGEN.io_timeout)
 
     async def datei_stroemen(self, besitzer_id, knoten_id, start: int = 0, laenge: int = -1,
                              stueck: int = 1024 * 1024):

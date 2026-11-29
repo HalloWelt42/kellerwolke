@@ -23,11 +23,10 @@ sys.path.insert(0, str(WURZEL / "backend"))
 
 from psycopg_pool import AsyncConnectionPool  # noqa: E402
 
-from app.adapters.filesystem_blobstore import FilesystemBlobStore  # noqa: E402
 from app.config import EINSTELLUNGEN  # noqa: E402
 from module.einspielen.dienst import EinspielDienst  # noqa: E402
 from module.einspielen.plan import Ergebnis, Plan  # noqa: E402
-from module.speicher.dienst import SpeicherDienst  # noqa: E402
+from module.speicher.dienst import speicher_aus_einstellungen  # noqa: E402
 from module.suche.dienst import SuchDienst  # noqa: E402
 
 
@@ -42,8 +41,8 @@ async def laufen(plan_datei: Path, ausfuehren: bool) -> int:
     pool = AsyncConnectionPool(EINSTELLUNGEN.dsn, min_size=1, max_size=4, open=False)
     await pool.open()
     try:
-        speicher = SpeicherDienst(pool, FilesystemBlobStore(EINSTELLUNGEN.objekt_pfad))
-        await speicher.speicher_initialisieren(EINSTELLUNGEN.objekt_pfad)
+        speicher = speicher_aus_einstellungen(pool)
+        await speicher.einrichten()
         dienst = EinspielDienst(pool, speicher, SuchDienst(pool), plan_datei.parent)
         print(f"{plan.titel or plan_datei.name}: {len(plan.eintraege)} Einträge für {plan.konto}"
               f"{'' if ausfuehren else ' (Vorschau, es ändert sich nichts)'}")

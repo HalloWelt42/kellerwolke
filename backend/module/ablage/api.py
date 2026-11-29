@@ -1,7 +1,6 @@
 """Ablage-Schnittstelle für eigene Apps (ohne Browser). Anmeldung mit dem App-Schlüssel als
 `Authorization: Bearer kw_app_...`; jede Anfrage wird gegen die Rechte des Zugangs geprüft."""
 
-import asyncio
 from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
@@ -16,7 +15,7 @@ from app.auslieferung import inhalt_antwort
 from app.config import EINSTELLUNGEN
 from app.ports import DateiZuGross
 from module.ablage.dienst import TEXT_GRENZE, TEXT_VORGABE, KeinSchreibrecht, KeinVollzugriff, Unsichtbar, VorbedingungFehlt
-from module.ablage.strom import StromLeser
+from module.ablage.strom import aus_anfrage as strom_aus_anfrage
 from module.speicher.begleiter import GruppeKonflikt
 from module.speicher.verweise import VerweisNurLesbar
 from module.speicher.dienst import Gesperrt, NameBelegt, VorbedingungVerletzt, ZielUngueltig
@@ -228,7 +227,7 @@ def _bedingung(request: Request) -> tuple[str | None, bool]:
 
 async def _schreiben(request: Request, pfad: str, akteur, ablage, suche, vorgaenge) -> dict:
     etag, nur_neu = _bedingung(request)
-    quelle = StromLeser(request.stream(), asyncio.get_running_loop())
+    quelle = strom_aus_anfrage(request)
     knoten, _, _ = await ablage.datei_schreiben(akteur, pfad, quelle, EINSTELLUNGEN.max_upload, etag, nur_neu,
                                                               request.headers.get("content-type"))
 
@@ -336,7 +335,7 @@ async def inhalt_schreiben(knoten_id: UUID, request: Request, akteur=Depends(akt
         etag, _ = _bedingung(request)
         if not etag:
             raise VorbedingungFehlt("Überschreiben nur mit If-Match (zuletzt gelesener ETag)")
-        quelle = StromLeser(request.stream(), asyncio.get_running_loop())
+        quelle = strom_aus_anfrage(request)
         knoten, _, _ = await ablage.neue_version(akteur, knoten_id, quelle, EINSTELLUNGEN.max_upload, etag,
                                                  request.headers.get("content-type"))
         indizierung_starten(vorgaenge, suche, ablage.speicher, akteur.benutzer_id, knoten)
@@ -386,7 +385,7 @@ async def begleiter_schreiben(knoten_id: UUID, rolle: str, request: Request,
     entsteht eine neue Version (nur mit If-Match); If-None-Match: * legt nur neu an."""
     try:
         etag, nur_neu = _bedingung(request)
-        quelle = StromLeser(request.stream(), asyncio.get_running_loop())
+        quelle = strom_aus_anfrage(request)
         knoten, _, _ = await ablage.begleiter_schreiben(akteur, knoten_id, rolle, zusatz, quelle, EINSTELLUNGEN.max_upload,
                                                         etag, nur_neu, request.headers.get("content-type"))
         indizierung_starten(vorgaenge, suche, ablage.speicher, akteur.benutzer_id, knoten)

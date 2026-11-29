@@ -5,7 +5,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from app.abhaengig import aktueller_admin, hole_auth, hole_speicher
+from app.abhaengig import aktueller_admin, hole_auth, hole_speicher, hole_umzug
 from app.ports import AufraeumenVerweigert
 from module.admin.modelle import (
     BenutzerAnlegen,
@@ -14,12 +14,15 @@ from module.admin.modelle import (
     ExternQuelleEingabe,
     PoolAufraeumenAus,
     PoolPruefungAus,
+    SpeicherklassenAus,
     SpeicherortAus,
+    UmzugEingabe,
     VerschiebenEingabe,
     VerschiebungAus,
 )
 from module.auth.modelle import BenutzerAus
 from module.speicher.modelle import KnotenAus
+from module.speicher.umzug import UmzugNichtMoeglich
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
@@ -42,6 +45,33 @@ async def verschieben(eingabe: VerschiebenEingabe, admin=Depends(aktueller_admin
     # Im Hintergrund anstossen; der Fortschritt wird per GET abgefragt.
     asyncio.create_task(speicher.datenablage_verschieben(eingabe.ziel))
     return VerschiebungAus(status="laeuft", ziel=eingabe.ziel)
+
+
+async def _klassen(speicher, umzug) -> SpeicherklassenAus:
+    regel = speicher.blobstore.regel
+    return SpeicherklassenAus(klassen=await speicher.klassen_stand(), grenze=regel.grenze,
+                              endungen=sorted(regel.endungen), umzug=await umzug.ausgabe_aktuell())
+
+
+@router.get("/speicherklassen", response_model=SpeicherklassenAus)
+async def speicherklassen(admin=Depends(aktueller_admin), speicher=Depends(hole_speicher),
+                          umzug=Depends(hole_umzug)):
+    """Füllstand je Speicherklasse und Stand des Umzugs zwischen ihnen (KW-17)."""
+    return await _klassen(speicher, umzug)
+
+
+@router.post("/speicherklassen/umzug", response_model=SpeicherklassenAus)
+async def umzug_steuern(eingabe: UmzugEingabe, admin=Depends(aktueller_admin), speicher=Depends(hole_speicher),
+                        umzug=Depends(hole_umzug)):
+    """Umzug starten (oder fortsetzen) und pausieren; er läuft im Hintergrund, der Stand kommt per GET."""
+    try:
+        if eingabe.aktion == "starten":
+            await umzug.starten()
+        else:
+            await umzug.pausieren()
+    except UmzugNichtMoeglich as f:
+        raise HTTPException(status_code=409, detail=str(f))
+    return await _klassen(speicher, umzug)
 
 
 @router.get("/pool-pruefung", response_model=PoolPruefungAus)

@@ -17,7 +17,6 @@ from fastapi.responses import JSONResponse
 from . import db
 from . import io_pool
 from . import protokoll
-from .adapters.filesystem_blobstore import FilesystemBlobStore
 from .config import EINSTELLUNGEN, version
 from .melder import JournalMelder
 from .ports import SpeicherNichtVerfuegbar
@@ -36,10 +35,11 @@ from module.inhalt.api import router as inhalt_router
 from module.medien.vorschau import VorschauDienst
 from module.geraete.api import router as geraete_router
 from module.geraete.dienst import GeraeteDienst
+from module.speicher.umzug import KlassenUmzug
 from module.uploads.api import router as uploads_router
 from module.uploads.dienst import UploadDienst
 from module.speicher.api import router as datei_router
-from module.speicher.dienst import SpeicherDienst
+from module.speicher.dienst import speicher_aus_einstellungen
 from module.suche.api import router as suche_router
 from module.suche.dienst import SuchDienst
 from module.sync.api import router as sync_router
@@ -81,12 +81,16 @@ async def lebenszyklus(app: FastAPI):
     pool = db.pool()
     app.state.pool = pool
     app.state.auth = AuthDienst(pool)
-    app.state.speicher = SpeicherDienst(pool, FilesystemBlobStore(EINSTELLUNGEN.objekt_pfad))
+    app.state.speicher = speicher_aus_einstellungen(pool)
     # Aktiven Pool-Pfad + Volume-Marker aus der DB ziehen (oder beim Erststart mit
     # dem Standard aus .env seeden), BlobStore konfigurieren. So uebersteht ein
     # verschobener Speicherort einen Neustart und ein fehlender Mount fuehrt zu
     # "nicht verfuegbar" statt zum stillen Schreiben auf die Systemplatte.
-    await app.state.speicher.speicher_initialisieren(EINSTELLUNGEN.objekt_pfad)
+    await app.state.speicher.einrichten()
+    app.state.umzug = KlassenUmzug(pool, app.state.speicher.blobstore, EINSTELLUNGEN.umzug_bytes_pro_s,
+                                   EINSTELLUNGEN.umzug_dateien_pro_s, EINSTELLUNGEN.io_timeout,
+                                   EINSTELLUNGEN.io_min_durchsatz)
+    await app.state.umzug.beim_start()
     app.state.suche = SuchDienst(pool)
     app.state.vorgaenge = VorgangRegistry()
     app.state.appzugang = AppZugangDienst(pool, app.state.speicher)
@@ -111,6 +115,7 @@ async def lebenszyklus(app: FastAPI):
     finally:
         for aufgabe in pflege:
             aufgabe.cancel()
+        await app.state.umzug.stoppen()
         await app.state.melder.stoppen()
         await app.state.vorgaenge.stoppen()
         io_pool.herunterfahren()

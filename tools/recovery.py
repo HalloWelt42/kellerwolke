@@ -40,7 +40,11 @@ def dsn_aus_env(env: dict) -> str:
 
 
 def _blob_pfad(pool_wurzel, besitzer_id, blob_hash: str) -> Path:
-    return Path(pool_wurzel) / str(besitzer_id) / blob_hash[:2] / blob_hash
+    """Pfad des Blocks im ersten Pool, der ihn hat. pool_wurzel ist ein Pfad oder eine Liste (Speicherklassen Haupt
+    und Schnell, KW-17); hat ihn keiner, der Pfad im ersten."""
+    wurzeln = [pool_wurzel] if isinstance(pool_wurzel, (str, Path)) else list(pool_wurzel)
+    pfade = [Path(w) / str(besitzer_id) / blob_hash[:2] / blob_hash for w in wurzeln]
+    return next((p for p in pfade if p.exists()), pfade[0])
 
 
 def _sicherer_name(name: str) -> str:
@@ -115,14 +119,17 @@ def main() -> None:
     env = lade_env(wurzel)
     parser = argparse.ArgumentParser(description="Kellerwolke read-only Wiederherstellung")
     parser.add_argument("--ausgabe", required=True, help="Zielverzeichnis fuer den Baum")
-    parser.add_argument("--objekte",
-                        default=env.get("KELLERWOLKE_OBJEKT_PFAD", str(wurzel / "data" / "objects")),
-                        help="Pfad zum Objekt-Pool")
+    standard = [env.get("KELLERWOLKE_OBJEKT_PFAD", str(wurzel / "data" / "objects"))]
+    if env.get("KELLERWOLKE_SCHNELL_PFAD"):
+        standard.append(env["KELLERWOLKE_SCHNELL_PFAD"])
+    parser.add_argument("--objekte", action="append",
+                        help="Pfad zu einem Objekt-Pool, mehrfach für mehrere Speicherklassen "
+                             "(Standard: Haupt und Schnell aus der .env)")
     parser.add_argument("--dsn", default=dsn_aus_env(env), help="PostgreSQL-DSN")
     args = parser.parse_args()
 
     with psycopg.connect(args.dsn) as conn:
-        ergebnis = rekonstruiere_alle(conn, args.objekte, args.ausgabe)
+        ergebnis = rekonstruiere_alle(conn, args.objekte or standard, args.ausgabe)
 
     for name, st in ergebnis.items():
         print(f"{name}: {st['dateien']} Dateien, {st['ordner']} Ordner, "

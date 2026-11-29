@@ -145,6 +145,41 @@ export interface Verschiebung {
   fehler: string | null;
 }
 
+// Speicherklassen des Objekt-Pools (KW-17): Haupt (große Platten) und Schnell (SSD).
+export interface Speicherklasse {
+  klasse: "haupt" | "schnell";
+  pfad: string;
+  verfuegbar: boolean;
+  bloecke: number;
+  bytes: number;
+  gesamt: number | null;
+  frei: number | null;
+  reserve: number | null;
+}
+
+export interface KlassenUmzug {
+  zustand: "ruht" | "laeuft" | "pausiert" | "fertig" | "angehalten";
+  erledigt: number;
+  bytes: number;
+  offen: number;
+  offen_bytes: number;
+  fehler: number;
+  meldung: string | null;
+  letzter_fehler: string | null;
+  gestartet_am: string | null;
+  beendet_am: string | null;
+  bytes_pro_s: number;
+  dateien_pro_s: number;
+  restzeit_s: number | null;
+}
+
+export interface Speicherklassen {
+  klassen: Speicherklasse[];
+  grenze: number;
+  endungen: string[];
+  umzug: KlassenUmzug;
+}
+
 export interface BlobRef {
   besitzer_id: string;
   hash: string;

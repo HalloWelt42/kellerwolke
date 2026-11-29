@@ -63,3 +63,43 @@ class PoolPruefungAus(BaseModel):
 class PoolAufraeumenAus(BaseModel):
     entfernt: int
     bytes: int
+
+
+class SpeicherklasseAus(BaseModel):
+    """Füllstand einer Speicherklasse (KW-17): Blöcke und Bytes laut Datenbank, Platz der Platte."""
+
+    klasse: str  # haupt | schnell
+    pfad: str
+    verfuegbar: bool
+    bloecke: int
+    bytes: int
+    gesamt: int | None = None
+    frei: int | None = None
+    reserve: int | None = None  # bleibt auf Schnell immer frei
+
+
+class UmzugAus(BaseModel):
+    zustand: str  # ruht | laeuft | pausiert | fertig | angehalten
+    erledigt: int
+    bytes: int
+    offen: int
+    offen_bytes: int
+    fehler: int
+    meldung: str | None = None
+    letzter_fehler: str | None = None
+    gestartet_am: str | None = None
+    beendet_am: str | None = None
+    bytes_pro_s: int
+    dateien_pro_s: int
+    restzeit_s: int | None = None
+
+
+class SpeicherklassenAus(BaseModel):
+    klassen: list[SpeicherklasseAus]
+    grenze: int  # kleiner als das geht auf Schnell
+    endungen: list[str]  # diese immer auf Schnell
+    umzug: UmzugAus
+
+
+class UmzugEingabe(BaseModel):
+    aktion: str = Field(pattern="^(starten|pausieren)$")

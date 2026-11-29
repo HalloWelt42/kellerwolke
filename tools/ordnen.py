@@ -21,11 +21,10 @@ sys.path.insert(0, str(WURZEL / "backend"))
 
 from psycopg_pool import AsyncConnectionPool  # noqa: E402
 
-from app.adapters.filesystem_blobstore import FilesystemBlobStore  # noqa: E402
 from app.config import EINSTELLUNGEN  # noqa: E402
 from module.einspielen.dienst import EinspielDienst  # noqa: E402
 from module.einspielen.ordnen import Ordnung, OrdnenDienst, Stand  # noqa: E402
-from module.speicher.dienst import SpeicherDienst  # noqa: E402
+from module.speicher.dienst import speicher_aus_einstellungen  # noqa: E402
 from module.suche.dienst import SuchDienst  # noqa: E402
 
 
@@ -38,8 +37,8 @@ async def laufen(datei: Path, ausfuehren: bool) -> int:
     pool = AsyncConnectionPool(EINSTELLUNGEN.dsn, min_size=1, max_size=4, open=False)
     await pool.open()
     try:
-        speicher = SpeicherDienst(pool, FilesystemBlobStore(EINSTELLUNGEN.objekt_pfad))
-        await speicher.speicher_initialisieren(EINSTELLUNGEN.objekt_pfad)
+        speicher = speicher_aus_einstellungen(pool)
+        await speicher.einrichten()
         dienst = OrdnenDienst(EinspielDienst(pool, speicher, SuchDienst(pool), datei.parent))
         print(f"{ordnung.titel or datei.name}: {len(ordnung.schritte)} Schritte für {ordnung.konto}"
               f"{'' if ausfuehren else ' (Vorschau, es ändert sich nichts)'}")

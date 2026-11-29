@@ -13,7 +13,10 @@ from collections.abc import AsyncIterator
 
 
 class StromLeser:
-    def __init__(self, strom: AsyncIterator[bytes], schleife: asyncio.AbstractEventLoop) -> None:
+    def __init__(self, strom: AsyncIterator[bytes], schleife: asyncio.AbstractEventLoop,
+                 laenge: int | None = None) -> None:
+        # Angekündigte Länge (Content-Length), sonst None; der Speicher wählt danach die Speicherklasse (KW-17).
+        self.laenge = laenge
         self._strom = strom.__aiter__()
         self._schleife = schleife
         self._rest = b""
@@ -38,3 +41,10 @@ class StromLeser:
         else:
             aus, self._rest = self._rest[:n], self._rest[n:]
         return aus
+
+
+def aus_anfrage(request) -> StromLeser:
+    """Leser für den Körper einer Anfrage, mit der Länge aus Content-Length, wenn sie angegeben ist."""
+    kopf = request.headers.get("content-length")
+    laenge = int(kopf) if kopf and kopf.isdigit() else None
+    return StromLeser(request.stream(), asyncio.get_running_loop(), laenge)

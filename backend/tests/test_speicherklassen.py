@@ -1,0 +1,225 @@
+"""Speicherklassen Haupt und Schnell (KW-17): Wahl beim Schreiben, Lesen am vermerkten oder am anderen Ort, Umzug
+mit bestätigter Kopie und Anzeige für den Admin."""
+
+import asyncio
+import hashlib
+import io
+
+import httpx
+import pytest
+
+from app.adapters.postgres_metadata import PostgresMetadataRepository
+from app.main import app_bauen
+from app.speicherklassen import HAUPT, SCHNELL, Klassenregel
+from module.auth.dienst import AuthDienst
+from module.speicher.dienst import SpeicherDienst
+from module.speicher.umzug import KlassenUmzug
+from module.suche.dienst import SuchDienst
+from module.vorgaenge.dienst import VorgangRegistry
+from tests.hilfen import markierter_blobstore
+
+REGEL = Klassenregel(grenze=1000, endungen=frozenset({"json", "jpg", "nfo"}))
+
+
+class Strom:
+    """Quelle ohne bekannte Länge (wie der Körper einer Anfrage ohne Content-Length)."""
+
+    def __init__(self, daten: bytes, stueck: int = 300) -> None:
+        self._d, self._stueck = io.BytesIO(daten), stueck
+
+    def read(self, n=-1):
+        return self._d.read(min(n, self._stueck) if n and n > 0 else self._stueck)
+
+
+@pytest.fixture
+async def benutzer_id(pool):
+    async with pool.connection() as conn:
+        return (await PostgresMetadataRepository(conn).benutzer_anlegen("familie"))["id"]
+
+
+def _dienst(pool, tmp_path, mit_schnell=True):
+    schnell = markierter_blobstore(tmp_path / "schnell") if mit_schnell else None
+    return SpeicherDienst(pool, markierter_blobstore(tmp_path / "haupt"), schnell, REGEL, reserve=0)
+
+
+@pytest.fixture
+def dienst(pool, tmp_path):
+    return _dienst(pool, tmp_path)
+
+
+async def _ort(pool, benutzer_id, daten):
+    async with pool.connection() as conn:
+        b = await PostgresMetadataRepository(conn).blob_holen(benutzer_id, hashlib.sha256(daten).hexdigest())
+    return b["ort"]
+
+
+def _liegt(tmp_path, klasse, benutzer_id, daten) -> bool:
+    h = hashlib.sha256(daten).hexdigest()
+    return (tmp_path / klasse / str(benutzer_id) / h[:2] / h).exists()
+
+
+def test_regel():
+    assert REGEL.klasse("a.mkv", 10) == SCHNELL
+    assert REGEL.klasse("a.mkv", 1000) == HAUPT
+    assert REGEL.klasse("plakat.JPG", 10**9) == SCHNELL
+    assert REGEL.klasse("a.mkv", None) == SCHNELL  # unbekannt: beginnt auf Schnell, weicht beim Schreiben aus
+    assert "jpg" in REGEL.endungen_regex() and Klassenregel(1, frozenset()).endungen_regex() is None
+
+
+async def test_klein_auf_schnell_gross_auf_haupt(dienst, pool, tmp_path, benutzer_id):
+    klein, gross = b"k" * 999, b"g" * 1000
+    for name, daten in (("klein.bin", klein), ("gross.bin", gross)):
+        knoten = await dienst.datei_hochladen(benutzer_id, None, name, daten)
+        assert await dienst.datei_lesen(benutzer_id, knoten["id"]) == daten
+    assert await _ort(pool, benutzer_id, klein) == SCHNELL and _liegt(tmp_path, SCHNELL, benutzer_id, klein)
+    assert await _ort(pool, benutzer_id, gross) == HAUPT and _liegt(tmp_path, HAUPT, benutzer_id, gross)
+    assert not _liegt(tmp_path, HAUPT, benutzer_id, klein) and not _liegt(tmp_path, SCHNELL, benutzer_id, gross)
+
+
+async def test_ohne_laenge_weicht_beim_schreiben_auf_haupt_aus(dienst, pool, tmp_path, benutzer_id):
+    daten = bytes(range(256)) * 20  # 5120 Bytes, kommt in Stücken zu 300
+    knoten, _, groesse = await dienst.datei_hochladen_strom(benutzer_id, None, "film.mkv", Strom(daten))
+    assert groesse == len(daten)
+    assert await _ort(pool, benutzer_id, daten) == HAUPT
+    assert _liegt(tmp_path, HAUPT, benutzer_id, daten) and not _liegt(tmp_path, SCHNELL, benutzer_id, daten)
+    assert not [p for p in (tmp_path / SCHNELL / str(benutzer_id)).rglob("*") if p.is_file()]  # kein Rest
+    assert await dienst.datei_lesen(benutzer_id, knoten["id"]) == daten
+
+
+async def test_angekuendigte_laenge_entscheidet(dienst, pool, benutzer_id):
+    daten = b"x" * 5000
+    await dienst.datei_hochladen_strom(benutzer_id, None, "a.bin", Strom(daten), groesse=len(daten))
+    assert await _ort(pool, benutzer_id, daten) == HAUPT
+
+
+async def test_bild_und_json_immer_schnell(dienst, pool, benutzer_id):
+    bild, werk = b"b" * 5000, b"{" * 3000
+    await dienst.datei_hochladen_strom(benutzer_id, None, "plakat.jpg", Strom(bild))
+    await dienst.datei_hochladen(benutzer_id, None, "werk.json", werk)
+    assert await _ort(pool, benutzer_id, bild) == SCHNELL
+    assert await _ort(pool, benutzer_id, werk) == SCHNELL
+
+
+async def test_gleicher_inhalt_bleibt_in_seiner_klasse(dienst, pool, tmp_path, benutzer_id):
+    daten = b"z" * 5000
+    await dienst.datei_hochladen(benutzer_id, None, "gross.bin", daten)  # Haupt
+    await dienst.datei_hochladen(benutzer_id, None, "kopie.json", daten)  # nach Regel Schnell, liegt aber schon
+    assert await _ort(pool, benutzer_id, daten) == HAUPT
+    assert not _liegt(tmp_path, SCHNELL, benutzer_id, daten)
+
+
+async def test_lesen_findet_den_block_am_anderen_ort(dienst, pool, tmp_path, benutzer_id):
+    daten = b"verlegt" * 10
+    knoten = await dienst.datei_hochladen(benutzer_id, None, "a.txt", daten)  # Schnell
+    async with pool.connection() as conn:
+        await conn.execute("UPDATE blob SET ort='haupt'")  # Vermerk zeigt falsch
+    assert await dienst.datei_lesen(benutzer_id, knoten["id"]) == daten
+    stand = await dienst.eigene_datei(benutzer_id, knoten["id"])
+    assert str(await dienst.stand_pfad(stand)).startswith(str(tmp_path / SCHNELL))
+
+
+async def test_ohne_schnell_alles_auf_haupt(pool, tmp_path, benutzer_id):
+    dienst = _dienst(pool, tmp_path, mit_schnell=False)
+    await dienst.datei_hochladen(benutzer_id, None, "a.json", b"{}")
+    assert await _ort(pool, benutzer_id, b"{}") == HAUPT
+
+
+async def test_umzug_bringt_bestand_in_seine_klasse(pool, tmp_path, benutzer_id):
+    # Bestand wie heute: alles auf Haupt (Dienst ohne Schnell), danach kommt Schnell dazu.
+    alt = _dienst(pool, tmp_path, mit_schnell=False)
+    kleine = [f"klein-{i}".encode() * 10 for i in range(5)]
+    gross, bild = b"G" * 5000, b"B" * 5000
+    knoten = [await alt.datei_hochladen(benutzer_id, None, f"k{i}.bin", d) for i, d in enumerate(kleine)]
+    knoten.append(await alt.datei_hochladen(benutzer_id, None, "film.mkv", gross))
+    knoten.append(await alt.datei_hochladen(benutzer_id, None, "plakat.jpg", bild))
+
+    dienst = _dienst(pool, tmp_path)
+    umzug = KlassenUmzug(pool, dienst.blobstore, 10**9, 1000, 60, 1_000_000)
+    await umzug.starten()
+    await asyncio.wait_for(umzug._aufgabe, 30)
+    stand = umzug.ausgabe()
+    assert stand["zustand"] == "fertig" and stand["erledigt"] == 6 and stand["fehler"] == 0, stand
+    for d in kleine + [bild]:
+        assert await _ort(pool, benutzer_id, d) == SCHNELL
+        assert _liegt(tmp_path, SCHNELL, benutzer_id, d) and not _liegt(tmp_path, HAUPT, benutzer_id, d)
+    assert await _ort(pool, benutzer_id, gross) == HAUPT
+    for k, d in zip(knoten, kleine + [gross, bild]):
+        assert await dienst.datei_lesen(benutzer_id, k["id"]) == d
+    bericht = await dienst.pool_pruefen(tief=True)
+    assert (len(bericht["fehlend"]), len(bericht["verwaist"]), len(bericht["beschaedigt"])) == (0, 0, 0)
+    async with pool.connection() as conn:
+        assert await PostgresMetadataRepository(conn).umzug_wunsch() is None
+
+
+async def test_umzug_entfernt_nichts_bei_falscher_quelle(pool, tmp_path, benutzer_id):
+    alt = _dienst(pool, tmp_path, mit_schnell=False)
+    daten = b"heil" * 10
+    await alt.datei_hochladen(benutzer_id, None, "a.txt", daten)
+    h = hashlib.sha256(daten).hexdigest()
+    quelle = tmp_path / HAUPT / str(benutzer_id) / h[:2] / h
+    quelle.write_bytes(b"kaputt")  # Bitfäule: Inhalt passt nicht mehr zum Hash
+    dienst = _dienst(pool, tmp_path)
+    umzug = KlassenUmzug(pool, dienst.blobstore, 10**9, 1000, 60, 1_000_000)
+    await umzug.starten()
+    await asyncio.wait_for(umzug._aufgabe, 30)
+    assert umzug.ausgabe()["fehler"] == 1
+    assert quelle.read_bytes() == b"kaputt"  # Quelle unberührt
+    assert await _ort(pool, benutzer_id, daten) == HAUPT
+    assert not _liegt(tmp_path, SCHNELL, benutzer_id, daten)
+
+
+async def test_umzug_pausieren_und_fortsetzen(pool, tmp_path, benutzer_id):
+    alt = _dienst(pool, tmp_path, mit_schnell=False)
+    for i in range(4):
+        await alt.datei_hochladen(benutzer_id, None, f"{i}.txt", f"inhalt {i}".encode())
+    dienst = _dienst(pool, tmp_path)
+    umzug = KlassenUmzug(pool, dienst.blobstore, 10**9, 2, 60, 1_000_000)  # zwei Dateien je Sekunde
+    await umzug.starten()
+    await asyncio.sleep(0.1)
+    await umzug.pausieren()
+    assert umzug.ausgabe()["zustand"] == "pausiert" and umzug.ausgabe()["offen"] >= 1
+    async with pool.connection() as conn:
+        assert await PostgresMetadataRepository(conn).umzug_wunsch() == "pausiert"
+    nach_neustart = KlassenUmzug(pool, dienst.blobstore, 10**9, 1000, 60, 1_000_000)
+    await nach_neustart.beim_start()
+    assert nach_neustart.ausgabe()["zustand"] == "pausiert"
+    await nach_neustart.starten()
+    await asyncio.wait_for(nach_neustart._aufgabe, 30)
+    assert nach_neustart.ausgabe()["zustand"] == "fertig"
+
+
+async def test_admin_sieht_fuellstand_und_steuert_umzug(pool, tmp_path):
+    app = app_bauen()
+    app.state.pool = pool
+    app.state.auth = AuthDienst(pool)
+    app.state.speicher = _dienst(pool, tmp_path)
+    app.state.umzug = KlassenUmzug(pool, app.state.speicher.blobstore, 10**9, 1000, 60, 1_000_000)
+    app.state.suche = SuchDienst(pool)
+    app.state.vorgaenge = VorgangRegistry()
+    await app.state.auth.benutzer_anlegen("chef", "geheim", rolle="admin")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        token = (await client.post("/api/v1/auth/login", json={"kennung": "chef", "passwort": "geheim"})).json()["token"]
+        kopf = {"X-Kellerwolke-Sitzung": token}
+        a = await client.post("/api/v1/dateien/upload", headers=kopf, files={"datei": ("a.nfo", b"<nfo/>")})
+        assert a.status_code == 200, a.text
+        r = (await client.get("/api/v1/admin/speicherklassen", headers=kopf)).json()
+        klassen = {k["klasse"]: k for k in r["klassen"]}
+        assert klassen["schnell"]["bloecke"] == 1 and klassen["haupt"]["bloecke"] == 0
+        assert klassen["schnell"]["verfuegbar"] and klassen["schnell"]["frei"] > 0
+        assert r["grenze"] == 1000 and "nfo" in r["endungen"] and r["umzug"]["zustand"] == "ruht"
+        assert r["umzug"]["offen"] == 0  # das Hochgeladene liegt schon richtig
+        r = await client.post("/api/v1/admin/speicherklassen/umzug", headers=kopf, json={"aktion": "starten"})
+        assert r.status_code == 200
+        await asyncio.wait_for(app.state.umzug._aufgabe, 30)
+        assert app.state.umzug.ausgabe()["zustand"] == "fertig"
+
+
+async def test_schnell_weg_oder_voll_schreibt_nach_haupt(pool, tmp_path, benutzer_id):
+    dienst = _dienst(pool, tmp_path)
+    (tmp_path / SCHNELL / ".kellerwolke_pool").unlink()  # Schnell-Platte fehlt
+    await dienst.datei_hochladen(benutzer_id, None, "a.txt", b"eins")
+    assert await _ort(pool, benutzer_id, b"eins") == HAUPT
+    voll = SpeicherDienst(pool, markierter_blobstore(tmp_path / "haupt"), markierter_blobstore(tmp_path / "s2"),
+                          REGEL, reserve=10**18)
+    await voll.datei_hochladen(benutzer_id, None, "b.txt", b"zwei")
+    assert await _ort(pool, benutzer_id, b"zwei") == HAUPT

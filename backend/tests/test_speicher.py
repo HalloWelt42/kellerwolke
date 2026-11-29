@@ -172,17 +172,13 @@ async def test_als_zip_kollision_und_leerer_ordner(dienst, benutzer_id):
 
 
 async def test_als_zip_zu_gross(dienst, benutzer_id, monkeypatch):
-    from types import SimpleNamespace
+    from dataclasses import replace
 
     from module.speicher import dienst as dmod
 
     # Nur max_zip kuenstlich klein setzen; die io-Felder vom echten Config
     # uebernehmen, damit die nicht-blockierende Blob-I/O weiter funktioniert.
-    monkeypatch.setattr(dmod, "EINSTELLUNGEN", SimpleNamespace(
-        max_zip=5,
-        io_timeout=dmod.EINSTELLUNGEN.io_timeout,
-        io_min_durchsatz=dmod.EINSTELLUNGEN.io_min_durchsatz,
-    ))
+    monkeypatch.setattr(dmod, "EINSTELLUNGEN", replace(dmod.EINSTELLUNGEN, max_zip=5))
     knoten = await dienst.datei_hochladen(benutzer_id, None, "gross.txt", b"mehr als fuenf")
     with pytest.raises(dmod.ArchivZuGross):
         await dienst.als_zip(benutzer_id, [knoten["id"]])
@@ -215,15 +211,15 @@ async def test_datenablage_verschieben(pool, benutzer_id, tmp_path):
     ziel = tmp_path / "pool_b"
     dienst = SpeicherDienst(pool, markierter_blobstore(quelle))
     knoten = await dienst.datei_hochladen(benutzer_id, None, "um.txt", b"umzug")
-    alt_marker = dienst.blobstore.marker
+    alt_marker = dienst.blobstore.haupt.marker
 
     await dienst.datenablage_verschieben(str(ziel))
 
     assert dienst.verschiebung["status"] == "fertig", dienst.verschiebung
     # Aktiver Pfad zeigt aufs Ziel, mit FRISCHEM Marker (eigene Identitaet).
     assert os.path.abspath(await dienst.aktiver_pfad()) == os.path.abspath(str(ziel))
-    assert dienst.blobstore.marker and dienst.blobstore.marker != alt_marker
-    assert (ziel / ".kellerwolke_pool").read_text().strip() == dienst.blobstore.marker
+    assert dienst.blobstore.haupt.marker and dienst.blobstore.haupt.marker != alt_marker
+    assert (ziel / ".kellerwolke_pool").read_text().strip() == dienst.blobstore.haupt.marker
     # Quelle ist erst nach vollstaendigem Kopieren entfernt.
     assert not quelle.exists()
     # Bestand weiter lesbar, neuer Upload landet im Ziel.
@@ -301,15 +297,11 @@ async def test_erststart_seedet_marker(pool, tmp_path):
 async def test_k12_kein_seeding_auf_systemplatte(pool, tmp_path, monkeypatch):
     # K12: Pool MUSS extern liegen, der Pfad liegt aber (Mount fehlt) auf der
     # Systemplatte -> NICHT einrichten, sonst saet man den Pool auf die Root-Platte.
-    from types import SimpleNamespace
+    from dataclasses import replace
 
     from module.speicher import dienst as dmod
 
-    monkeypatch.setattr(dmod, "EINSTELLUNGEN", SimpleNamespace(
-        pool_muss_extern=True,
-        io_timeout=dmod.EINSTELLUNGEN.io_timeout,
-        io_min_durchsatz=dmod.EINSTELLUNGEN.io_min_durchsatz,
-    ))
+    monkeypatch.setattr(dmod, "EINSTELLUNGEN", replace(dmod.EINSTELLUNGEN, pool_muss_extern=True))
     pfad = tmp_path / "pool"  # tmp liegt auf der Systemplatte
     dienst = SpeicherDienst(pool, FilesystemBlobStore(str(pfad)))
 
@@ -326,7 +318,7 @@ async def test_status_versteckt_root_platz_bei_ausfall(dienst, benutzer_id):
     s1 = await dienst.speicher_status(benutzer_id)
     assert s1["verfuegbar"] and s1["gesamt"] is not None
     # Mount "weg": Marker-Datei entfernen.
-    (Path(dienst.blobstore.wurzel) / ".kellerwolke_pool").unlink()
+    (Path(dienst.blobstore.haupt.wurzel) / ".kellerwolke_pool").unlink()
     s2 = await dienst.speicher_status(benutzer_id)
     assert s2["verfuegbar"] is False
     assert s2["gesamt"] is None and s2["frei"] is None  # keine Root-Zahlen vorgaukeln
@@ -337,7 +329,7 @@ async def test_status_versteckt_root_platz_bei_ausfall(dienst, benutzer_id):
 async def test_pool_aufraeumen_entfernt_nur_verwaiste(dienst, benutzer_id):
     knoten = await dienst.datei_hochladen(benutzer_id, None, "echt.txt", b"inhalt")
     # Verwaisten Block direkt in den Pool legen (kein DB-Eintrag).
-    wurzel = Path(dienst.blobstore.wurzel)
+    wurzel = Path(dienst.blobstore.haupt.wurzel)
     fake = "ab" + "0" * 62
     ordner = wurzel / str(benutzer_id) / fake[:2]
     ordner.mkdir(parents=True, exist_ok=True)
@@ -358,7 +350,7 @@ async def test_pool_aufraeumen_entfernt_temp_reste(dienst, benutzer_id):
     # Rest eines abgebrochenen Schreibvorgangs: Name ist kein 64-stelliger Hash.
     # Darf trotzdem entfernt werden, ohne die uuid-/Hash-Pruefung zu sprengen.
     await dienst.datei_hochladen(benutzer_id, None, "echt.txt", b"inhalt")
-    wurzel = Path(dienst.blobstore.wurzel)
+    wurzel = Path(dienst.blobstore.haupt.wurzel)
     ordner = wurzel / str(benutzer_id) / "zz"
     ordner.mkdir(parents=True, exist_ok=True)
     (ordner / "tmpABCDEF").write_bytes(b"abgebrochener upload")
@@ -370,7 +362,7 @@ async def test_pool_aufraeumen_entfernt_temp_reste(dienst, benutzer_id):
 
 async def test_pool_pruefen_meldet_fehlende_bloecke(dienst, benutzer_id):
     await dienst.datei_hochladen(benutzer_id, None, "weg.txt", b"verschwindet")
-    wurzel = Path(dienst.blobstore.wurzel)
+    wurzel = Path(dienst.blobstore.haupt.wurzel)
     for p in (wurzel / str(benutzer_id)).rglob("*"):
         if p.is_file():
             p.unlink()  # DB kennt den Block noch, Platte nicht mehr
@@ -380,7 +372,7 @@ async def test_pool_pruefen_meldet_fehlende_bloecke(dienst, benutzer_id):
 
 async def test_pool_pruefen_tief_findet_beschaedigte(dienst, benutzer_id):
     await dienst.datei_hochladen(benutzer_id, None, "k.txt", b"original")
-    wurzel = Path(dienst.blobstore.wurzel)
+    wurzel = Path(dienst.blobstore.haupt.wurzel)
     blob = next(p for p in (wurzel / str(benutzer_id)).rglob("*") if p.is_file())
     blob.write_bytes(b"verfaelscht")  # Name bleibt der Hash, Inhalt nicht
 
@@ -526,7 +518,7 @@ async def test_bekannter_speicherort_ohne_marke_uebernimmt_vorhandene(pool, tmp_
 async def test_aufraeumen_verweigert_wenn_fast_alles_verwaist(dienst, benutzer_id):
     """Passt die Datenbank nicht zum Speicher, wären echte Dateien verwaist: nichts löschen."""
     await dienst.datei_hochladen(benutzer_id, None, "echt.txt", b"inhalt")
-    wurzel = Path(dienst.blobstore.wurzel)
+    wurzel = Path(dienst.blobstore.haupt.wurzel)
     for i in range(30):
         name = f"{i:02x}" + "0" * 62
         ordner = wurzel / str(benutzer_id) / name[:2]
