@@ -18,7 +18,7 @@ from module.suche.dienst import SuchDienst
 from module.vorgaenge.dienst import VorgangRegistry
 from tests.hilfen import markierter_blobstore
 
-REGEL = Klassenregel(grenze=1000, endungen=frozenset({"json", "jpg", "nfo"}))
+REGEL = Klassenregel(grenze=1000, endungen=frozenset({"json", "jpg", "nfo"}), haupt_endungen=frozenset({"mkv", "mp4"}))
 
 
 class Strom:
@@ -59,10 +59,12 @@ def _liegt(tmp_path, klasse, benutzer_id, daten) -> bool:
 
 
 def test_regel():
-    assert REGEL.klasse("a.mkv", 10) == SCHNELL
-    assert REGEL.klasse("a.mkv", 1000) == HAUPT
+    assert REGEL.klasse("a.bin", 10) == SCHNELL
+    assert REGEL.klasse("a.bin", 1000) == HAUPT
     assert REGEL.klasse("plakat.JPG", 10**9) == SCHNELL
-    assert REGEL.klasse("a.mkv", None) == SCHNELL  # unbekannt: beginnt auf Schnell, weicht beim Schreiben aus
+    assert REGEL.klasse("a.bin", None) == SCHNELL  # unbekannt: beginnt auf Schnell, weicht beim Schreiben aus
+    assert REGEL.klasse("probe.MKV", 10) == HAUPT  # Videos immer auf Haupt, auch kleine
+    assert "mkv" in REGEL.haupt_endungen_regex()
     assert "jpg" in REGEL.endungen_regex() and Klassenregel(1, frozenset()).endungen_regex() is None
 
 
@@ -78,7 +80,7 @@ async def test_klein_auf_schnell_gross_auf_haupt(dienst, pool, tmp_path, benutze
 
 async def test_ohne_laenge_weicht_beim_schreiben_auf_haupt_aus(dienst, pool, tmp_path, benutzer_id):
     daten = bytes(range(256)) * 20  # 5120 Bytes, kommt in Stücken zu 300
-    knoten, _, groesse = await dienst.datei_hochladen_strom(benutzer_id, None, "film.mkv", Strom(daten))
+    knoten, _, groesse = await dienst.datei_hochladen_strom(benutzer_id, None, "film.bin", Strom(daten))
     assert groesse == len(daten)
     assert await _ort(pool, benutzer_id, daten) == HAUPT
     assert _liegt(tmp_path, HAUPT, benutzer_id, daten) and not _liegt(tmp_path, SCHNELL, benutzer_id, daten)
@@ -223,3 +225,65 @@ async def test_schnell_weg_oder_voll_schreibt_nach_haupt(pool, tmp_path, benutze
                           REGEL, reserve=10**18)
     await voll.datei_hochladen(benutzer_id, None, "b.txt", b"zwei")
     assert await _ort(pool, benutzer_id, b"zwei") == HAUPT
+
+
+async def test_umzug_bringt_kleines_video_nach_haupt(pool, tmp_path, benutzer_id):
+    ohne_video_regel = SpeicherDienst(pool, markierter_blobstore(tmp_path / "haupt"),
+                                      markierter_blobstore(tmp_path / "schnell"),
+                                      Klassenregel(grenze=1000, endungen=frozenset()), reserve=0)
+    video = b"V" * 100
+    await ohne_video_regel.datei_hochladen(benutzer_id, None, "probe.mp4", video)  # nach alter Regel Schnell
+    assert await _ort(pool, benutzer_id, video) == SCHNELL
+    dienst = _dienst(pool, tmp_path)
+    umzug = KlassenUmzug(pool, dienst.blobstore, 0, 0, 60, 1_000_000)  # ohne Drossel
+    await umzug.starten()
+    await asyncio.wait_for(umzug._aufgabe, 30)
+    assert umzug.ausgabe()["zustand"] == "fertig"
+    assert await _ort(pool, benutzer_id, video) == HAUPT and _liegt(tmp_path, HAUPT, benutzer_id, video)
+    assert not _liegt(tmp_path, SCHNELL, benutzer_id, video)
+
+
+async def test_haenger_wird_wiederholt_und_sonst_503(dienst, pool, benutzer_id, monkeypatch):
+    """KW-16: hakt das Laufwerk kurz (EAGAIN beim Umbenennen), klappt es beim nächsten Versuch; bleibt es, meldet
+    die Kellerwolke "nicht verfügbar" (503) statt eines Fehlers."""
+    import errno
+    import os as os_mod
+
+    from app.adapters import filesystem_blobstore as fsmod
+    from app.ports import SpeicherNichtVerfuegbar
+
+    monkeypatch.setattr(fsmod, "WIEDERHOLEN_PAUSEN", (0.01, 0.01))
+    echt = os_mod.replace
+    fehlschlaege = {"n": 1}
+
+    def hakend(a, b):
+        if fehlschlaege["n"] > 0:
+            fehlschlaege["n"] -= 1
+            raise BlockingIOError(errno.EAGAIN, "Resource temporarily unavailable")
+        return echt(a, b)
+
+    monkeypatch.setattr(fsmod.os, "replace", hakend)
+    knoten = await dienst.datei_hochladen(benutzer_id, None, "a.txt", b"einmal gehakt")
+    assert await dienst.datei_lesen(benutzer_id, knoten["id"]) == b"einmal gehakt"
+
+    fehlschlaege["n"] = 99
+    with pytest.raises(SpeicherNichtVerfuegbar):
+        await dienst.datei_hochladen(benutzer_id, None, "b.txt", b"haengt weiter")
+
+
+async def test_alte_zwischendateien_werden_aufgeraeumt(dienst, tmp_path, benutzer_id):
+    import os as os_mod
+    import time as time_mod
+
+    ordner = tmp_path / HAUPT / str(benutzer_id)
+    ordner.mkdir(parents=True, exist_ok=True)
+    alt, frisch = ordner / "tmp3kivifms", ordner / ".kw-schreibt-laeuft"
+    alt.write_bytes(b"")
+    frisch.write_bytes(b"x")
+    vor_zwei_tagen = time_mod.time() - 2 * 86400
+    os_mod.utime(alt, (vor_zwei_tagen, vor_zwei_tagen))
+    assert await dienst.zwischendateien_aufraeumen() == 1
+    assert not alt.exists() and frisch.exists()
+    # Konsistenz-Aufräumen lässt die laufende Zwischendatei ebenfalls liegen
+    await dienst.pool_aufraeumen()
+    assert frisch.exists()

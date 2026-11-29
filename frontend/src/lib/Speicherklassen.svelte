@@ -22,6 +22,14 @@
       ? Math.round((umzug.erledigt / (umzug.erledigt + umzug.offen)) * 100)
       : 0,
   );
+  const drossel = $derived.by(() => {
+    if (!umzug) return "";
+    const teile = [
+      umzug.bytes_pro_s ? `${groesseText(umzug.bytes_pro_s)}/s` : "",
+      umzug.dateien_pro_s ? `${umzug.dateien_pro_s} Dateien/s` : "",
+    ].filter(Boolean);
+    return teile.length ? `Gedrosselt auf ${teile.join(" und ")}.` : "Ohne Drossel, eine Datei nach der anderen.";
+  });
   const ZUSTAND: Record<string, string> = {
     ruht: "Bereit",
     laeuft: "Läuft",
@@ -113,8 +121,8 @@
   <div class="karte">
     <h2><i class="fa-solid fa-truck-ramp-box"></i> Umzug zwischen den Klassen</h2>
     <p class="karte-unter">
-      Kopiert jeden Block in seine Klasse, prüft die Kopie und entfernt erst dann die alte. Gedrosselt auf
-      {groesseText(umzug.bytes_pro_s)}/s und {umzug.dateien_pro_s} Dateien/s.
+      Kopiert jeden Block in seine Klasse, prüft die Kopie und entfernt erst dann die alte.
+      {drossel}
     </p>
     <div class="umzug-kopf">
       <span class="so-name">{ZUSTAND[umzug.zustand] ?? umzug.zustand}</span>

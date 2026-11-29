@@ -7,6 +7,7 @@ Aenderungs-Journal als Sync-Vorbereitung.
 
 import hashlib
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -354,6 +355,8 @@ async def test_pool_aufraeumen_entfernt_temp_reste(dienst, benutzer_id):
     ordner = wurzel / str(benutzer_id) / "zz"
     ordner.mkdir(parents=True, exist_ok=True)
     (ordner / "tmpABCDEF").write_bytes(b"abgebrochener upload")
+    alt = time.time() - 2 * 86400  # frische Zwischendateien gehoeren vielleicht zu einem laufenden Upload (KW-16)
+    os.utime(ordner / "tmpABCDEF", (alt, alt))
 
     erg = await dienst.pool_aufraeumen()
     assert erg["entfernt"] == 1

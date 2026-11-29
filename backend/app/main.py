@@ -107,6 +107,8 @@ async def lebenszyklus(app: FastAPI):
                             name="journal-pflege"),
         asyncio.create_task(_taeglich("Vorschauen", app.state.medien.aufraeumen), name="vorschau-pflege"),
         asyncio.create_task(_taeglich("Uploads", app.state.uploads.aufraeumen), name="upload-pflege"),
+        asyncio.create_task(_taeglich("Zwischendateien", app.state.speicher.zwischendateien_aufraeumen),
+                            name="zwischendateien-pflege"),
         asyncio.create_task(_taeglich("Kopplungen", app.state.geraete.aufraeumen), name="kopplung-pflege"),
     ]
     await _admin_seed(app.state.auth)

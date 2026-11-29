@@ -12,16 +12,48 @@ Verzeichnis auf der Systemplatte), schlaegt die Pruefung fehl und es wird gar
 nicht geschrieben, statt still auf die falsche Platte auszuweichen.
 """
 
+import errno
 import hashlib
 import os
 import tempfile
+import time
 from pathlib import Path
 
 from app.ports import DateiZuGross, SpeicherNichtVerfuegbar
 
 MARKER_DATEI = ".kellerwolke_pool"
+# Vorsilbe der Zwischendateien beim Schreiben (liegen im Benutzerordner, bis sie zum Block umbenannt sind)
+TEMP_VORSILBE = ".kw-schreibt-"
 
 _UNGESETZT = object()  # Sentinel: "Parameter nicht uebergeben" vs. ausdruecklich None
+
+# Fehler, mit denen ein Netzlaufwerk (SMB) kurz hakt, statt zu scheitern (KW-16): "Resource temporarily unavailable",
+# "Host is down", Zeitablauf, veralteter Verweis. Sie werden einige Male mit wachsender Pause wiederholt; bleibt es
+# dabei, gilt der Speicher als nicht verfuegbar (503 mit Retry-After), nicht als Fehler der Anfrage (500).
+VORUEBERGEHEND = frozenset({errno.EAGAIN, errno.EHOSTDOWN, errno.ETIMEDOUT, errno.ESTALE, errno.ECONNRESET})
+WIEDERHOLEN_PAUSEN = (0.2, 0.5, 1.0, 2.0, 4.0)
+
+
+def voruebergehend(fehler: BaseException) -> bool:
+    return isinstance(fehler, OSError) and fehler.errno in VORUEBERGEHEND
+
+
+def nicht_verfuegbar(fehler: OSError) -> SpeicherNichtVerfuegbar:
+    return SpeicherNichtVerfuegbar(f"Speicher hakt: {fehler.strerror or fehler}")
+
+
+def wiederholt(fn, *args, pausen=None):
+    """Ruft fn auf und wiederholt sie bei vorübergehenden Fehlern des Laufwerks; danach SpeicherNichtVerfuegbar.
+    Nur für Schritte, die sich gefahrlos wiederholen lassen (Umbenennen, Anlegen, Öffnen, Löschen, Nachsehen)."""
+    for pause in (*(WIEDERHOLEN_PAUSEN if pausen is None else pausen), None):
+        try:
+            return fn(*args)
+        except OSError as f:
+            if not voruebergehend(f):
+                raise
+            if pause is None:
+                raise nicht_verfuegbar(f) from f
+            time.sleep(pause)
 
 
 class FilesystemBlobStore:
@@ -86,20 +118,19 @@ class FilesystemBlobStore:
         ziel = self._pfad(benutzer_id, blob_hash)
         if ziel.exists():
             return blob_hash, False
-        ziel.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=str(ziel.parent))
+        wiederholt(lambda: ziel.parent.mkdir(parents=True, exist_ok=True))
+        fd, tmp = wiederholt(tempfile.mkstemp, "", TEMP_VORSILBE, str(ziel.parent))
         try:
             with os.fdopen(fd, "wb") as f:
                 f.write(daten)
                 f.flush()
                 os.fsync(f.fileno())
-            os.replace(tmp, ziel)
+            wiederholt(os.replace, tmp, ziel)
             self._verzeichnis_fsync(ziel.parent)
-        except BaseException:
-            try:
-                os.unlink(tmp)
-            except FileNotFoundError:
-                pass
+        except BaseException as f:
+            self.temp_verwerfen(tmp)
+            if voruebergehend(f):
+                raise nicht_verfuegbar(f) from f
             raise
         return blob_hash, True
 
@@ -134,8 +165,10 @@ class FilesystemBlobStore:
                 os.fsync(f.fileno())
             blob_hash = hasher.hexdigest()
             return blob_hash, self.uebernehmen(benutzer_id, tmp, blob_hash), groesse
-        except BaseException:
+        except BaseException as f:
             self.temp_verwerfen(tmp)
+            if voruebergehend(f):
+                raise nicht_verfuegbar(f) from f
             raise
 
     # --- Bausteine fuer Schreiber, die selbst entscheiden (Speicherklassen, Umzug) ---------------------------------
@@ -145,28 +178,59 @@ class FilesystemBlobStore:
         Umbenennen ist atomar) und ihr Pfad. Der Aufrufer schreibt, fsynct und schliesst sie, dann uebernehmen() oder
         temp_verwerfen()."""
         basis = self.wurzel / benutzer_id
-        basis.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=str(basis))
+        wiederholt(lambda: basis.mkdir(parents=True, exist_ok=True))
+        fd, tmp = wiederholt(tempfile.mkstemp, "", TEMP_VORSILBE, str(basis))
         return os.fdopen(fd, "wb"), Path(tmp)
 
     def uebernehmen(self, benutzer_id: str, tmp, blob_hash: str) -> bool:
         """Macht die fertige temporaere Datei zum Block blob_hash. False, wenn er schon da war (Dedup); dann
         verschwindet die temporaere Datei."""
         ziel = self._pfad(benutzer_id, blob_hash)
-        if ziel.exists():
-            os.unlink(tmp)
+        if wiederholt(ziel.exists):
+            wiederholt(os.unlink, tmp)
             return False
-        ziel.parent.mkdir(parents=True, exist_ok=True)
-        os.replace(tmp, ziel)
+        wiederholt(lambda: ziel.parent.mkdir(parents=True, exist_ok=True))
+
+        def umbenennen():
+            try:
+                os.replace(tmp, ziel)
+            except FileNotFoundError:
+                # Ein Versuch davor kam an, meldete aber einen Fehler: dann liegt der Block schon am Ziel.
+                if not ziel.exists():
+                    raise
+
+        wiederholt(umbenennen)
         self._verzeichnis_fsync(ziel.parent)
         return True
 
     @staticmethod
     def temp_verwerfen(tmp) -> None:
+        """Beste Mühe: bleibt die Zwischendatei liegen (Laufwerk hakt), räumt zwischendateien_aufraeumen sie später."""
         try:
-            os.unlink(tmp)
-        except FileNotFoundError:
+            wiederholt(os.unlink, tmp, pausen=(0.2, 0.5))
+        except (FileNotFoundError, SpeicherNichtVerfuegbar):
             pass
+
+    def zwischendateien_aufraeumen(self, aelter_als: float) -> tuple[int, int]:
+        """Entfernt liegengebliebene Zwischendateien abgebrochener Schreibvorgänge (Name mit TEMP_VORSILBE oder dem
+        früheren "tmp", direkt im Benutzerordner), die älter als aelter_als Sekunden sind; laufende sind jünger.
+        Liest nur die oberste Ebene der Benutzerordner, nie den ganzen Pool. Liefert (Anzahl, Bytes)."""
+        self._sichern()
+        grenze = time.time() - aelter_als
+        anzahl = groesse = 0
+        for benutzer in wiederholt(lambda: [d for d in os.scandir(self.wurzel) if d.is_dir()]):
+            for e in wiederholt(lambda: list(os.scandir(benutzer.path))):
+                if not e.is_file() or not e.name.startswith(("tmp", TEMP_VORSILBE)) or len(e.name) == 64:
+                    continue
+                st = e.stat()
+                if st.st_mtime < grenze:
+                    try:
+                        wiederholt(os.unlink, e.path)
+                        anzahl += 1
+                        groesse += st.st_size
+                    except FileNotFoundError:
+                        pass
+        return anzahl, groesse
 
     def datei(self, benutzer_id: str, blob_hash: str) -> Path:
         """Pfad des Blocks, ob es ihn gibt oder nicht (ohne Pruefung der Marke)."""
@@ -217,6 +281,6 @@ class FilesystemBlobStore:
     def delete(self, benutzer_id: str, blob_hash: str) -> None:
         self._sichern()
         try:
-            self._pfad(benutzer_id, blob_hash).unlink()
+            wiederholt(self._pfad(benutzer_id, blob_hash).unlink)
         except FileNotFoundError:
             pass

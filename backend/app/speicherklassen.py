@@ -24,29 +24,46 @@ def endung(name: str | None) -> str:
 
 @dataclass(frozen=True)
 class Klassenregel:
-    """Kleiner als grenze oder eine der Endungen: Schnell. Alles andere: Haupt."""
+    """Eine der endungen: Schnell. Eine der haupt_endungen (Videos): Haupt, auch klein. Sonst nach Größe: kleiner als
+    grenze Schnell, alles andere Haupt."""
 
     grenze: int
     endungen: frozenset[str]
+    haupt_endungen: frozenset[str] = frozenset()
 
     @classmethod
     def aus_einstellungen(cls, e) -> "Klassenregel":
-        return cls(grenze=e.schnell_grenze, endungen=frozenset(e.schnell_endungen.lower().split()))
+        return cls(grenze=e.schnell_grenze, endungen=frozenset(e.schnell_endungen.lower().split()),
+                   haupt_endungen=frozenset(e.haupt_endungen.lower().split()))
 
     def nach_typ(self, name: str | None) -> bool:
         """Gehört wegen seiner Art auf Schnell, gleich wie groß."""
         return endung(name) in self.endungen
+
+    def nach_typ_haupt(self, name: str | None) -> bool:
+        """Gehört wegen seiner Art auf Haupt, gleich wie klein (Videos)."""
+        return not self.nach_typ(name) and endung(name) in self.haupt_endungen
 
     def klasse(self, name: str | None, groesse: int | None) -> str:
         """Ziel eines neuen Blocks. Ohne bekannte Größe beginnt er auf Schnell; wer beim Schreiben über die Grenze
         wächst, weicht auf Haupt aus (siehe KlassenBlobStore)."""
         if self.nach_typ(name):
             return SCHNELL
+        if self.nach_typ_haupt(name):
+            return HAUPT
         if groesse is None or groesse < self.grenze:
             return SCHNELL
         return HAUPT
 
-    def endungen_regex(self) -> str | None:
-        """Für die Datenbank: passt auf Namen mit einer der Endungen (Groß und klein egal); None ohne Endungen."""
-        teile = sorted(e for e in self.endungen if e.isalnum())
+    @staticmethod
+    def _regex(endungen) -> str | None:
+        teile = sorted(e for e in endungen if e.isalnum())
         return r"\.(" + "|".join(teile) + r")$" if teile else None
+
+    def endungen_regex(self) -> str | None:
+        """Für die Datenbank: passt auf Namen mit einer der Schnell-Endungen (Groß und klein egal); None ohne."""
+        return self._regex(self.endungen)
+
+    def haupt_endungen_regex(self) -> str | None:
+        """Für die Datenbank: passt auf Namen mit einer der Haupt-Endungen; None ohne."""
+        return self._regex(self.haupt_endungen - self.endungen)

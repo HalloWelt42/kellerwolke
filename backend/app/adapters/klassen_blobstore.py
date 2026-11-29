@@ -17,7 +17,7 @@ import shutil
 import time
 from dataclasses import dataclass
 
-from app.adapters.filesystem_blobstore import FilesystemBlobStore
+from app.adapters.filesystem_blobstore import FilesystemBlobStore, nicht_verfuegbar, voruebergehend, wiederholt
 from app.ports import DateiZuGross, SpeicherNichtVerfuegbar
 from app.speicherklassen import HAUPT, SCHNELL, Klassenregel, andere
 
@@ -129,9 +129,11 @@ class KlassenBlobStore:
                     store.temp_verwerfen(tmp)
                     return Abgelegt(blob_hash, False, geschrieben, anderer_ort)
             return Abgelegt(blob_hash, store.uebernehmen(benutzer_id, tmp, blob_hash), geschrieben, ort)
-        except BaseException:
+        except BaseException as fehler:
             f.close()
             store.temp_verwerfen(tmp)
+            if voruebergehend(fehler):
+                raise nicht_verfuegbar(fehler) from fehler
             raise
 
     def _nach_haupt(self, benutzer_id, f, tmp, von: FilesystemBlobStore):
@@ -173,7 +175,7 @@ class KlassenBlobStore:
                 fehlt = SpeicherNichtVerfuegbar(f"Objekt-Pool nicht erreichbar: {store.wurzel}")
                 continue
             p = store.datei(benutzer_id, blob_hash)
-            if p.exists():
+            if wiederholt(p.exists):
                 return p
         if fehlt is not None:
             raise fehlt
@@ -188,10 +190,7 @@ class KlassenBlobStore:
         for _ in range(2):
             p = self._finden(benutzer_id, blob_hash, ort)
             try:
-                with open(p, "rb") as f:
-                    if start:
-                        f.seek(start)
-                    return f.read(laenge) if laenge >= 0 else f.read()
+                return wiederholt(_lesen, p, start, laenge)
             except FileNotFoundError:
                 ort = None
         raise FileNotFoundError(f"Block {blob_hash} nicht gefunden")
@@ -215,6 +214,14 @@ class KlassenBlobStore:
     def entfernen_aus(self, ort: str, benutzer_id: str, blob_hash: str) -> None:
         """Entfernt nur die Kopie in einer Klasse (nach einem bestätigten Umzug)."""
         self.klasse(ort).delete(benutzer_id, blob_hash)
+
+    def zwischendateien_aufraeumen(self, aelter_als: float) -> tuple[int, int]:
+        """Liegengebliebene Zwischendateien in allen Klassen entfernen (KW-16); liefert (Anzahl, Bytes)."""
+        anzahl = groesse = 0
+        for store in self.klassen().values():
+            a, g = store.zwischendateien_aufraeumen(aelter_als)
+            anzahl, groesse = anzahl + a, groesse + g
+        return anzahl, groesse
 
     # --- Umzug --------------------------------------------------------------------------------------------------
 
@@ -240,11 +247,20 @@ class KlassenBlobStore:
                 if hasher.hexdigest() != blob_hash:
                     raise BlockBeschaedigt(f"Quelle von {blob_hash} in {von} passt nicht zum Hash")
                 ziel.uebernehmen(benutzer_id, tmp, blob_hash)
-            except BaseException:
+            except BaseException as fehler:
                 f.close()
                 ziel.temp_verwerfen(tmp)
+                if voruebergehend(fehler):
+                    raise nicht_verfuegbar(fehler) from fehler
                 raise
         return _bestaetigen(ziel.datei(benutzer_id, blob_hash), blob_hash, f"Kopie von {blob_hash} in {nach}")
+
+
+def _lesen(pfad, start: int, laenge: int) -> bytes:
+    with open(pfad, "rb") as f:
+        if start:
+            f.seek(start)
+        return f.read(laenge) if laenge >= 0 else f.read()
 
 
 class BlockBeschaedigt(Exception):

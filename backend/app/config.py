@@ -98,11 +98,14 @@ class Einstellungen:
         "KELLERWOLKE_SCHNELL_ENDUNGEN",
         "jpg jpeg png webp gif avif heic heif bmp tif tiff svg ico json nfo srt vtt ass ssa sub idx sup",
     )
+    # Dateien mit diesen Endungen bleiben immer auf Haupt, auch kleine (Videos; Nutzer 29.11.2026).
+    haupt_endungen: str = _text("KELLERWOLKE_HAUPT_ENDUNGEN", "mp4 mkv avi webm m4v mov ts m2ts mpg mpeg wmv flv")
     # So viel bleibt auf der Schnell-Platte immer frei; darunter schreibt alles nach Haupt und der Umzug hält an.
     schnell_reserve: int = _zahl("KELLERWOLKE_SCHNELL_RESERVE", 50_000_000_000)
-    # Drossel des Umzugs zwischen den Klassen: höchstens so viele Bytes und Dateien je Sekunde, eine nach der anderen.
-    umzug_bytes_pro_s: int = _zahl("KELLERWOLKE_UMZUG_BYTES_PRO_S", 20_000_000)
-    umzug_dateien_pro_s: int = _zahl("KELLERWOLKE_UMZUG_DATEIEN_PRO_S", 20)
+    # Drossel des Umzugs zwischen den Klassen: höchstens so viele Bytes und Dateien je Sekunde, eine nach der anderen;
+    # 0 heißt ohne Drossel (Vorgabe, Nutzer 29.11.2026: "möchte net ewig warten").
+    umzug_bytes_pro_s: int = _zahl("KELLERWOLKE_UMZUG_BYTES_PRO_S", 0)
+    umzug_dateien_pro_s: int = _zahl("KELLERWOLKE_UMZUG_DATEIEN_PRO_S", 0)
 
     @property
     def dsn(self) -> str:

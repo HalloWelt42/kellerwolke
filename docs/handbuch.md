@@ -43,13 +43,15 @@ ohne TLS leitet nur auf diese Adresse um, das Backend lauscht nur auf dem Pi sel
 Der Dateipool hat zwei Speicherklassen (KW-17): Haupt {{umgebung:KELLERWOLKE_OBJEKT_PFAD}} auf den großen Platten
 und Schnell {{umgebung:KELLERWOLKE_SCHNELL_PFAD}} auf der SSD. Je Block steht in der Datenbank, wo er liegt
 (`blob.ort`). Die Regel steht an einer Stelle (`backend/app/speicherklassen.py`) und nimmt ihre Werte aus der `.env`:
-kleiner als `KELLERWOLKE_SCHNELL_GRENZE` (16 MiB) oder eine der `KELLERWOLKE_SCHNELL_ENDUNGEN` (Bilder, JSON, NFO,
-Untertitel) geht auf Schnell, alles andere auf Haupt. Ohne angekündigte Größe beginnt ein Upload auf Schnell und zieht
+eine der `KELLERWOLKE_SCHNELL_ENDUNGEN` (Bilder, JSON, NFO, Untertitel) geht auf Schnell, eine der
+`KELLERWOLKE_HAUPT_ENDUNGEN` (Videos) immer auf Haupt, sonst entscheidet die Größe: kleiner als
+`KELLERWOLKE_SCHNELL_GRENZE` (16 MiB) Schnell, alles andere Haupt. Ohne angekündigte Größe beginnt ein Upload auf Schnell und zieht
 beim Überschreiten der Grenze nach Haupt um. Auf Schnell bleibt immer `KELLERWOLKE_SCHNELL_RESERVE` frei; darunter
 oder ohne Schnell schreibt alles nach Haupt. Lesen sucht am vermerkten Ort, sonst in der anderen Klasse; die Apps
 merken davon nichts. Füllstand je Klasse und den Umzug zwischen ihnen zeigt Einstellungen, Speicherorte: ein Block
 nach dem anderen kopieren, Prüfsumme der Kopie bestätigen, `blob.ort` umstellen, erst dann die alte Kopie entfernen;
-gedrosselt (`KELLERWOLKE_UMZUG_BYTES_PRO_S`, `KELLERWOLKE_UMZUG_DATEIEN_PRO_S`), pausierbar, nach einem Neustart geht
+eine Datei nach der anderen, ohne Drossel (wahlweise `KELLERWOLKE_UMZUG_BYTES_PRO_S`,
+`KELLERWOLKE_UMZUG_DATEIEN_PRO_S`; 0 heißt ohne), pausierbar, nach einem Neustart geht
 er weiter.
 
 ## Was sie braucht

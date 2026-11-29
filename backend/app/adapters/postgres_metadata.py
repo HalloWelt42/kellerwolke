@@ -565,18 +565,26 @@ class PostgresMetadataRepository:
             "WHERE refcount > 0 GROUP BY ort"
         )
 
-    async def umzug_offen(self, grenze, endungen_regex, ausser=(), anzahl=200):
+    async def umzug_offen(self, grenze, endungen_regex, haupt_regex=None, ausser=(), anzahl=200):
         """Blöcke, die nicht in ihrer Klasse nach der Regel liegen (kleine zuerst), und wie viele es insgesamt sind.
-        Ein Block gehört auf schnell, wenn er kleiner als grenze ist oder eine Datei mit passender Endung (in
-        irgendeiner Version) ihn verwendet. ausser: (besitzer_id, hash)-Paare, die dieser Lauf schon nicht konnte."""
+        Wie Klassenregel.klasse: verwendet eine Datei mit Schnell-Endung (in irgendeiner Version) den Block, gehört
+        er auf schnell; sonst eine mit Haupt-Endung (Videos) auf haupt; sonst nach Größe (kleiner als grenze schnell).
+        ausser: (besitzer_id, hash)-Paare, die dieser Lauf schon nicht konnte."""
         sql = (
-            "WITH typ AS ("
-            "  SELECT DISTINCT k.besitzer_id, c.blob_hash FROM knoten k "
+            "WITH namen AS ("
+            "  SELECT k.besitzer_id, c.blob_hash, k.name FROM knoten k "
             "  JOIN version v ON v.knoten_id = k.id JOIN chunk c ON c.version_id = v.id "
-            "  WHERE %(re)s::text IS NOT NULL AND k.name ~* %(re)s), "
+            "  WHERE (%(re)s::text IS NOT NULL AND k.name ~* %(re)s) "
+            "     OR (%(hre)s::text IS NOT NULL AND k.name ~* %(hre)s)), "
+            "typ AS ("
+            "  SELECT besitzer_id, blob_hash, "
+            "    bool_or(%(re)s::text IS NOT NULL AND name ~* %(re)s) AS schnell, "
+            "    bool_or(%(hre)s::text IS NOT NULL AND name ~* %(hre)s) AS haupt "
+            "  FROM namen GROUP BY besitzer_id, blob_hash), "
             "soll AS ("
             "  SELECT b.besitzer_id, b.hash, b.groesse, b.ort, "
-            "    CASE WHEN b.groesse < %(grenze)s OR t.blob_hash IS NOT NULL THEN 'schnell' ELSE 'haupt' END AS soll "
+            "    CASE WHEN t.schnell THEN 'schnell' WHEN t.haupt THEN 'haupt' "
+            "         WHEN b.groesse < %(grenze)s THEN 'schnell' ELSE 'haupt' END AS soll "
             "  FROM blob b LEFT JOIN typ t ON t.besitzer_id = b.besitzer_id AND t.blob_hash = b.hash "
             "  WHERE b.refcount > 0) "
             "SELECT besitzer_id, hash, groesse, ort, soll, count(*) OVER () AS gesamt, "
@@ -586,7 +594,7 @@ class PostgresMetadataRepository:
             "ORDER BY groesse, hash LIMIT %(anzahl)s"
         )
         return await self._alle(sql, {
-            "re": endungen_regex, "grenze": grenze, "anzahl": anzahl,
+            "re": endungen_regex, "hre": haupt_regex, "grenze": grenze, "anzahl": anzahl,
             "ausser": [f"{b}:{h}" for b, h in ausser],
         })
 

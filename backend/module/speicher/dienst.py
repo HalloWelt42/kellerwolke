@@ -117,6 +117,18 @@ def _ist_hash(wert) -> bool:
     )
 
 
+# Zwischendateien abgebrochener Schreibvorgaenge gelten erst ab diesem Alter (Sekunden seit der letzten Aenderung) als
+# liegengeblieben; laufende Uploads schreiben staendig und sind juenger (KW-16).
+ZWISCHENDATEI_ALTER = 24 * 3600
+
+
+def _juenger_als(pfad, sekunden: float) -> bool:
+    try:
+        return time.time() - os.stat(pfad).st_mtime < sekunden
+    except OSError:
+        return False
+
+
 # Aufraeumen verwaister Bloecke (NETZ-28): bis hierhin immer, darueber nur bis zu diesem Anteil aller Bloecke. Mehr
 # heisst fast immer, dass die Datenbank nicht zum Speicher passt; dann wird nichts geloescht.
 VERWAIST_IMMER = 25
@@ -454,6 +466,8 @@ class SpeicherDienst:
                 if _ist_uuid(o["besitzer_id"]) and _ist_hash(o["name"]):
                     if await repo.blob_holen(o["besitzer_id"], o["name"]):
                         continue  # inzwischen wieder referenziert -> behalten
+                elif await asyncio.to_thread(_juenger_als, o["pfad"], ZWISCHENDATEI_ALTER):
+                    continue  # vermutlich ein laufender Schreibvorgang (Zwischendatei) -> behalten
                 try:
                     await asyncio.to_thread(os.unlink, o["pfad"])
                     entfernt += 1
@@ -590,6 +604,17 @@ class SpeicherDienst:
                 repo = PostgresMetadataRepository(conn)
                 await repo.speicherort_setzen(pfad, marker)
         return pfad
+
+    async def zwischendateien_aufraeumen(self) -> int:
+        """Pflege: liegengebliebene Zwischendateien abgebrochener Schreibvorgaenge in allen Klassen entfernen (KW-16).
+        Nur die oberste Ebene der Benutzerordner, nur aelter als ZWISCHENDATEI_ALTER."""
+        if not await self.speicher_erreichbar():
+            return 0
+        anzahl, groesse = await im_thread(self.blobstore.zwischendateien_aufraeumen, ZWISCHENDATEI_ALTER,
+                                          timeout=EINSTELLUNGEN.io_timeout * 5)
+        if anzahl:
+            log_klassen.info("Zwischendateien: %d entfernt, %d Bytes", anzahl, groesse)
+        return anzahl
 
     async def einrichten(self) -> None:
         """Beim Start: beide Speicherklassen aus der Datenbank konfigurieren (oder erstmals einrichten)."""

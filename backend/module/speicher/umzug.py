@@ -8,7 +8,7 @@ geht das ohne Sperre der Apps, ein Block nach dem anderen:
 3. erst dann die alte Kopie entfernen.
 
 Bricht etwas dazwischen ab, liegt der Block höchstens doppelt da; Lesen findet ihn immer (vermerkter Ort, sonst der
-andere). Gedrosselt nach Bytes und Dateien je Sekunde, damit die Platten (NAS) nicht unter Last geraten; pausierbar.
+andere). Wahlweise gedrosselt nach Bytes und Dateien je Sekunde (0 heißt ohne Drossel); pausierbar.
 Der Wunsch "läuft" steht in der Datenbank, nach einem Neustart geht es weiter.
 """
 
@@ -68,8 +68,9 @@ class KlassenUmzug:
                  io_timeout: float, io_min_durchsatz: int) -> None:
         self.pool = pool
         self.blobstore = blobstore
-        self.bytes_pro_s = max(bytes_pro_s, 1)
-        self.dateien_pro_s = max(dateien_pro_s, 1)
+        # 0 heißt: ohne Drossel (eine Datei nach der anderen, so schnell die Platten können)
+        self.bytes_pro_s = max(bytes_pro_s, 0)
+        self.dateien_pro_s = max(dateien_pro_s, 0)
         self._io_timeout = io_timeout
         self._io_min_durchsatz = io_min_durchsatz
         self.stand = UmzugStand(bytes_pro_s=self.bytes_pro_s, dateien_pro_s=self.dateien_pro_s)
@@ -124,7 +125,7 @@ class KlassenUmzug:
         regel = self.blobstore.regel
         async with self.pool.connection() as conn:
             zeilen = await PostgresMetadataRepository(conn).umzug_offen(
-                regel.grenze, regel.endungen_regex(), ausser, _STAPEL)
+                regel.grenze, regel.endungen_regex(), regel.haupt_endungen_regex(), ausser, _STAPEL)
         self.stand.offen = int(zeilen[0]["gesamt"]) if zeilen else 0
         self.stand.offen_bytes = int(zeilen[0]["gesamt_bytes"]) if zeilen else 0
         return zeilen
@@ -200,7 +201,8 @@ class KlassenUmzug:
     async def _drosseln(self, groesse: int, gebraucht: float) -> None:
         """Wartet so lange, dass weder die Bytes noch die Dateien je Sekunde über der Drossel liegen; bricht bei
         Pause sofort ab."""
-        soll = max(groesse / self.bytes_pro_s, 1 / self.dateien_pro_s)
+        soll = max(groesse / self.bytes_pro_s if self.bytes_pro_s else 0,
+                   1 / self.dateien_pro_s if self.dateien_pro_s else 0)
         rest = soll - gebraucht
         if rest > 0:
             try:
