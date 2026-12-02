@@ -4,10 +4,10 @@ Haupt sind die großen Platten (heute das NAS), Schnell ist ein zweiter Pool auf
 (Plakate, werk.json, NFO, Untertitel) sollen die Platten nicht belasten; große Dateien gehören auf Haupt. Die Regel
 kennt nur Name und Größe, keine App: die Apps schreiben und lesen wie bisher.
 
-Schnell bleibt für Kleines (KW-19, aus KINO-198; Nutzer: "dass unser schneller Speicher nicht vollläuft, z.b.
-separat verkleinerte Bildausschnitte im schnellen Speicher, große originale Bilder nur im langsamen HDD"): auch Bilder
-und Begleitdateien nur bis `typ_grenze`, ein großes Original liegt auf Haupt; die verkleinerten Vorschauen der
-Kellerwolke liegen ohnehin auf der SSD (Ordner vorschau).
+Auf Wunsch bleibt Schnell für Kleines (KW-19, aus KINO-198; Nutzer: "separat verkleinerte Bildausschnitte im
+schnellen Speicher, große originale Bilder nur im langsamen HDD"): mit `typ_grenze` gehen auch Bilder und
+Begleitdateien nur bis zu dieser Größe auf Schnell, ein großes Original auf Haupt; die verkleinerten Vorschauen der
+Kellerwolke liegen ohnehin auf der SSD (Ordner vorschau). Vorgabe ist ohne Grenze (siehe config).
 """
 
 from __future__ import annotations
