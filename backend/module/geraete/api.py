@@ -62,9 +62,10 @@ class KoppelnEingabe(BaseModel):
 
 class AnmeldenEingabe(BaseModel):
     """Anmeldung einer App am Rechner. `fuer_app` ist Pflicht: über das Passwort entsteht nie ein Gerät mit vollem
-    Recht über das Konto. Es gelten die Regeln für App-Namen der Kellerwolke (1 bis 60 Zeichen, ohne / und \\)."""
-    kennung: str
-    passwort: str
+    Recht über das Konto. Es gelten die Regeln für App-Namen der Kellerwolke (1 bis 60 Zeichen, ohne / und \\).
+    Name und Passwort sind so lang begrenzt wie beim Anlegen eines Kontos; die Bremse merkt sich den Namen."""
+    kennung: str = Field(max_length=255)
+    passwort: str = Field(max_length=1024)
     name: str
     fuer_app: str
 

@@ -2,6 +2,8 @@
 -- gekoppeltes Gerät, immer an diese App gebunden (Spalte app aus 021). Die Prüfregel aus 018 kennt nur webapp und
 -- browser; sie wird nur ersetzt, solange sie app noch nicht zulässt. Vorhandene Geräte bleiben, wie sie sind (die neue
 -- Regel lässt alles zu, was die alte zuließ).
+-- Rückweg: ein älterer Stand startet mit der neuen Regel weiter, kennt aber die Art app nicht; vorher die Geräte
+-- dieser Art trennen (docs/SYNC.md, Apps am Rechner).
 
 DO $$
 BEGIN

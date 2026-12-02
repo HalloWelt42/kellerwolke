@@ -195,6 +195,6 @@ Sicherung des Pi (siehe [[Grundlage Pi]]).
   der Art "App am Rechner" trennen; in der Kellerwolke gilt sein Schlüssel sofort nicht mehr, am Posten des Vorbaus
   nach höchstens einer Minute.
 - Die Anmeldung einer App am Rechner meldet "Zu viele falsche Anmeldungen": nach fünf falschen Passwörtern für ein
-  Konto ist es fünf Minuten gesperrt (je Absender und Konto, andere Konten nicht).
+  Konto nimmt sie fünf Minuten lang keine Anmeldung für dieses Konto an (je Absender und Konto, andere Konten nicht).
 - Das Ausrollen bricht am Ende mit "meldet ... statt ..." ab: Adresse oder Port im Ziel (`handbuch ziel kellerwolke`)
   passen nicht zur `.env` auf dem Pi, oder der Dienst `kellerwolke-web` läuft nicht.

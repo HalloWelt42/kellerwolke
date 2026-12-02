@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 _FELDER = {
     "name": "Name", "parent_id": "Zielordner", "q": "Suchbegriff", "datei": "Datei", "pfad": "Pfad",
     "kennung": "Anmeldename", "passwort": "Passwort", "ids": "Auswahl", "rechte": "Rechte",
-    "ziel_benutzer_id": "Konto", "unterpfad": "Unterpfad", "kante": "Größe", "stufe": "Größe",
+    "ziel_benutzer_id": "Konto", "unterpfad": "Unterpfad", "kante": "Größe", "stufe": "Größe", "fuer_app": "App",
 }
 
 

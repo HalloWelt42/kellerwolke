@@ -111,8 +111,18 @@ class Bremse:
             ablage.pop(next(iter(ablage)))   # das älteste zuerst
         ablage[merkmal] = wert
 
+    def versuch(self, merkmal: str) -> None:
+        """Für langsame Prüfungen (Passwort): prüft und zählt den Versuch sofort als Fehlschlag, noch vor der
+        Prüfung. So kommen auch gleichzeitige Anfragen nicht an der Bremse vorbei; ein Erfolg nimmt die Zählung
+        zurück."""
+        self.pruefen(merkmal)
+        self.fehlschlag(merkmal)
+
     def erfolg(self, absender: str) -> None:
+        """Wer den Nachweis erbracht hat, ist nicht mehr gebremst (auch nicht durch eine Sperre aus gleichzeitigen
+        Versuchen)."""
         self._fehler.pop(absender, None)
+        self._gesperrt.pop(absender, None)
 
 
 class GeraeteDienst:
@@ -206,10 +216,10 @@ class GeraeteDienst:
             raise ValueError("Ohne App kein Schlüssel über das Passwort")
         name = geraetename_pruefen(name)
         merkmal = f"{absender}\x00{(kennung or '').strip().lower()}"
-        self.passwort_bremse.pruefen(merkmal)
+        # Vor der Prüfung gezählt: die Prüfung dauert, gleichzeitige Versuche sähen sonst alle eine leere Bremse.
+        self.passwort_bremse.versuch(merkmal)
         benutzer = await konto_pruefen(kennung, passwort)
         if not benutzer:
-            self.passwort_bremse.fehlschlag(merkmal)
             raise AnmeldungAbgelehnt("Anmeldung fehlgeschlagen")
         async with self.pool.connection() as conn:
             async with conn.transaction():

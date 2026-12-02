@@ -88,7 +88,7 @@ Antwort 201, wie beim Koppeln:
 | Code | Wann | `detail` |
 |---|---|---|
 | 401 | Name oder Passwort falsch, Konto unbekannt, gesperrt oder ohne Passwort (bewusst nicht unterschieden) | "Anmeldung fehlgeschlagen" |
-| 422 | Feld fehlt, `fuer_app` oder `name` leer, zu lang oder kein gültiger App-Name | lesbare Meldung zum Feld |
+| 422 | Feld fehlt, `fuer_app` oder `name` leer, zu lang oder kein gültiger App-Name, `kennung` über 255 oder `passwort` über 1024 Zeichen | lesbare Meldung zum Feld, etwa "App: fehlt" |
 | 429 | zu viele falsche Passwörter; Kopf `Retry-After` in Sekunden | "Zu viele falsche Anmeldungen. ..." |
 
 Danach gilt der Schlüssel im Kopf `X-Kellerwolke-Sitzung` wie jeder Geräteschlüssel einer App: `GET
@@ -100,8 +100,13 @@ gesperrt ist.
 Das Passwort prüft dieselbe Stelle wie die Anmeldung im Browser (konstante Prüfzeit, nur aktive Konten). Falsche
 Passwörter bremst eine eigene Bremse je Absender und Konto (fünf Fehler in zehn Minuten, dann fünf Minuten 429; ein
 Erfolg setzt sie zurück): Die Posten der Apps fragen alle von derselben Adresse, ein vergessenes Passwort soll nicht
-alle anderen Konten aussperren. Die Bremse der Codes bleibt davon getrennt. Welche Konten eine App nutzen dürfen,
-entscheidet die App selbst (im Posten etwa `VORBAU_ERLAUBT`), nicht die Kellerwolke.
+alle anderen Konten aussperren. Jeder Versuch zählt schon vor der Prüfung des Passworts, so kommen auch viele
+gleichzeitige Anfragen nicht an der Bremse vorbei. Die Bremse der Codes bleibt davon getrennt. Welche Konten eine
+App nutzen dürfen, entscheidet die App selbst (im Posten etwa `VORBAU_ERLAUBT`), nicht die Kellerwolke.
+
+Rückweg: Schema 029 erweitert nur die Prüfregel der Geräteart; ein älterer Stand startet damit weiter. Er kennt
+die Art `app` aber nicht, seine Geräteliste scheitert an solchen Einträgen. Vor dem Zurückgehen unter 0.103.0
+deshalb die Apps am Rechner unter Einstellungen, Geräte trennen; sie melden sich danach neu an.
 
 ## Fortsetzbare Uploads
 

@@ -2,6 +2,8 @@
 App gebunden. Falsches Passwort, ohne App, gesperrtes Konto, Bremse, die Prüfung des Postens im Appkern, Trennen,
 Abmelden und die Prüfregel des Schemas für vorhandene Geräte."""
 
+import asyncio
+
 import psycopg
 import pytest
 
@@ -72,6 +74,12 @@ async def test_ohne_oder_mit_ungueltiger_app(umgebung):
         assert (await _app_anmelden(client, name=name)).status_code == 422, name
     assert (await client.post("/api/v1/geraete/anmelden", json={"kennung": "chef", "fuer_app": POSTEN_APP,
                                                                 "name": "Mac"})).status_code == 422
+    # Lesbare Meldung zum Feld, ohne die Eingabe (das Passwort) zurückzugeben.
+    assert (await _app_anmelden(client, fuer_app=None)).json() == {"detail": "App: fehlt"}
+    # Name und Passwort so lang wie beim Anlegen eines Kontos; überlange Namen landen nie in der Bremse.
+    assert (await _app_anmelden(client, kennung="x" * 256)).status_code == 422
+    assert (await _app_anmelden(client, passwort="x" * 1025)).status_code == 422
+    assert app.state.geraete.passwort_bremse._fehler == {}
     assert await _geraete(client, await _anmelden(client)) == []
     # Mit Code koppelt keine App am Rechner: die Art gibt es nur über die Anmeldung.
     k = (await client.post("/api/v1/geraete/kopplung", headers=await _anmelden(client))).json()
@@ -108,6 +116,15 @@ async def test_bremse_nach_falschen_passwoertern(umgebung):
     assert (await _app_anmelden(client)).status_code == 201
 
 
+async def test_bremse_zaehlt_gleichzeitige_versuche(umgebung):
+    """Die Prüfung des Passworts dauert; viele gleichzeitige Versuche kommen trotzdem nicht an der Bremse vorbei."""
+    client, app = umgebung
+    antworten = await asyncio.gather(*[_app_anmelden(client, passwort="falsch") for _ in range(4 * Bremse.VERSUCHE)])
+    codes = [r.status_code for r in antworten]
+    assert codes.count(401) == Bremse.VERSUCHE and codes.count(429) == 3 * Bremse.VERSUCHE
+    assert (await _app_anmelden(client)).status_code == 429
+
+
 async def test_erfolg_setzt_die_fehlversuche_zurueck(umgebung):
     client, app = umgebung
     for _ in range(Bremse.VERSUCHE - 1):
@@ -116,6 +133,8 @@ async def test_erfolg_setzt_die_fehlversuche_zurueck(umgebung):
     for _ in range(Bremse.VERSUCHE - 1):
         assert (await _app_anmelden(client, passwort="falsch")).status_code == 401
     assert (await _app_anmelden(client)).status_code == 201
+    # Der fünfte Versuch war richtig: keine Sperre bleibt zurück.
+    assert app.state.geraete.passwort_bremse._gesperrt == {}
 
 
 async def test_trennen_und_abmelden_machen_den_schluessel_ungueltig(umgebung):
