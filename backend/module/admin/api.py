@@ -50,7 +50,8 @@ async def verschieben(eingabe: VerschiebenEingabe, admin=Depends(aktueller_admin
 async def _klassen(speicher, umzug) -> SpeicherklassenAus:
     regel = speicher.blobstore.regel
     return SpeicherklassenAus(klassen=await speicher.klassen_stand(), grenze=regel.grenze,
-                              endungen=sorted(regel.endungen), umzug=await umzug.ausgabe_aktuell())
+                              endungen=sorted(regel.endungen), typ_grenze=regel.typ_grenze,
+                              haupt_endungen=sorted(regel.haupt_endungen), umzug=await umzug.ausgabe_aktuell())
 
 
 @router.get("/speicherklassen", response_model=SpeicherklassenAus)

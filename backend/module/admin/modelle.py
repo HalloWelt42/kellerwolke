@@ -97,7 +97,9 @@ class UmzugAus(BaseModel):
 class SpeicherklassenAus(BaseModel):
     klassen: list[SpeicherklasseAus]
     grenze: int  # kleiner als das geht auf Schnell
-    endungen: list[str]  # diese immer auf Schnell
+    endungen: list[str]  # diese auf Schnell bis typ_grenze
+    typ_grenze: int | None = None  # None: gleich wie groß (KW-19)
+    haupt_endungen: list[str] = []  # diese immer auf Haupt
     umzug: UmzugAus
 
 

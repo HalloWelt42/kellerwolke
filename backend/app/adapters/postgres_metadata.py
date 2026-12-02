@@ -565,10 +565,11 @@ class PostgresMetadataRepository:
             "WHERE refcount > 0 GROUP BY ort"
         )
 
-    async def umzug_offen(self, grenze, endungen_regex, haupt_regex=None, ausser=(), anzahl=200):
+    async def umzug_offen(self, grenze, endungen_regex, haupt_regex=None, ausser=(), anzahl=200, typ_grenze=None):
         """Blöcke, die nicht in ihrer Klasse nach der Regel liegen (kleine zuerst), und wie viele es insgesamt sind.
         Wie Klassenregel.klasse: verwendet eine Datei mit Schnell-Endung (in irgendeiner Version) den Block, gehört
-        er auf schnell; sonst eine mit Haupt-Endung (Videos) auf haupt; sonst nach Größe (kleiner als grenze schnell).
+        er auf schnell, sofern kleiner als typ_grenze (None: gleich wie groß); sonst eine mit Haupt-Endung (Videos,
+        Musik) auf haupt; sonst nach Größe (kleiner als grenze schnell).
         ausser: (besitzer_id, hash)-Paare, die dieser Lauf schon nicht konnte."""
         sql = (
             "WITH namen AS ("
@@ -583,7 +584,9 @@ class PostgresMetadataRepository:
             "  FROM namen GROUP BY besitzer_id, blob_hash), "
             "soll AS ("
             "  SELECT b.besitzer_id, b.hash, b.groesse, b.ort, "
-            "    CASE WHEN t.schnell THEN 'schnell' WHEN t.haupt THEN 'haupt' "
+            "    CASE WHEN t.schnell THEN (CASE WHEN %(tgrenze)s::bigint IS NULL OR b.groesse < %(tgrenze)s::bigint "
+            "                              THEN 'schnell' ELSE 'haupt' END) "
+            "         WHEN t.haupt THEN 'haupt' "
             "         WHEN b.groesse < %(grenze)s THEN 'schnell' ELSE 'haupt' END AS soll "
             "  FROM blob b LEFT JOIN typ t ON t.besitzer_id = b.besitzer_id AND t.blob_hash = b.hash "
             "  WHERE b.refcount > 0) "
@@ -594,7 +597,7 @@ class PostgresMetadataRepository:
             "ORDER BY groesse, hash LIMIT %(anzahl)s"
         )
         return await self._alle(sql, {
-            "re": endungen_regex, "hre": haupt_regex, "grenze": grenze, "anzahl": anzahl,
+            "re": endungen_regex, "hre": haupt_regex, "grenze": grenze, "anzahl": anzahl, "tgrenze": typ_grenze,
             "ausser": [f"{b}:{h}" for b, h in ausser],
         })
 

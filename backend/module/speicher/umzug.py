@@ -125,7 +125,7 @@ class KlassenUmzug:
         regel = self.blobstore.regel
         async with self.pool.connection() as conn:
             zeilen = await PostgresMetadataRepository(conn).umzug_offen(
-                regel.grenze, regel.endungen_regex(), regel.haupt_endungen_regex(), ausser, _STAPEL)
+                regel.grenze, regel.endungen_regex(), regel.haupt_endungen_regex(), ausser, _STAPEL, regel.typ_grenze)
         self.stand.offen = int(zeilen[0]["gesamt"]) if zeilen else 0
         self.stand.offen_bytes = int(zeilen[0]["gesamt_bytes"]) if zeilen else 0
         return zeilen

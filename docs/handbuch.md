@@ -5,7 +5,7 @@ abhaengigkeiten: []
 daten:
   - "Pi: Datenbank (PostgreSQL in Docker, Volume pgdata des Projekts aus `COMPOSE_PROJECT_NAME` der .env, unter /var/lib/docker auf der Systemplatte)"
   - "Pi: Dateipool Haupt {{umgebung:KELLERWOLKE_OBJEKT_PFAD}} auf der externen Platte (inhaltsadressierte Blöcke aller Konten, große Dateien)"
-  - "Pi: Dateipool Schnell {{umgebung:KELLERWOLKE_SCHNELL_PFAD}} auf der SSD (kleine Blöcke, Bilder, JSON, NFO, Untertitel; KW-17)"
+  - "Pi: Dateipool Schnell {{umgebung:KELLERWOLKE_SCHNELL_PFAD}} auf der SSD (kleine Blöcke bis 1 MiB, Bilder, JSON, NFO, Untertitel bis 1 MiB; KW-17, KW-19)"
   - "Pi: {{wurzel}}/data mit Vorschaubildern, Teilen laufender Uploads und dem Zertifikat (abgeleitet bzw. neu ausstellbar)"
 sicherung:
   - "Datenbank: tools/pi/sichern.sh legt gepackte Auszüge `kellerwolke_db_backup_<Zeit>.sql.gz` in {{wurzel}}/sicherungen ab, wöchentlich (cron, Zeile unter Sicherung und Rückspielen) und vor jedem Ausrollen, wenn die jüngste älter als 24 Stunden ist; nie ohne Änderung, höchstens drei Stände. Das Werkzeug Sicherungen holt sie täglich nach ~/Sicherungen/kellerwolke/pi. Ältere Auszüge aus der Zeit davor liegen lose neben dem Ordner {{wurzel}} und werden nicht aufgeräumt"
@@ -43,9 +43,11 @@ ohne TLS leitet nur auf diese Adresse um, das Backend lauscht nur auf dem Pi sel
 Der Dateipool hat zwei Speicherklassen (KW-17): Haupt {{umgebung:KELLERWOLKE_OBJEKT_PFAD}} auf den großen Platten
 und Schnell {{umgebung:KELLERWOLKE_SCHNELL_PFAD}} auf der SSD. Je Block steht in der Datenbank, wo er liegt
 (`blob.ort`). Die Regel steht an einer Stelle (`backend/app/speicherklassen.py`) und nimmt ihre Werte aus der `.env`:
-eine der `KELLERWOLKE_SCHNELL_ENDUNGEN` (Bilder, JSON, NFO, Untertitel) geht auf Schnell, eine der
-`KELLERWOLKE_HAUPT_ENDUNGEN` (Videos) immer auf Haupt, sonst entscheidet die Größe: kleiner als
-`KELLERWOLKE_SCHNELL_GRENZE` (16 MiB) Schnell, alles andere Haupt. Ohne angekündigte Größe beginnt ein Upload auf Schnell und zieht
+eine der `KELLERWOLKE_SCHNELL_ENDUNGEN` (Bilder, JSON, NFO, Untertitel) geht bis `KELLERWOLKE_SCHNELL_TYP_GRENZE`
+(1 MiB) auf Schnell, größer (etwa ein großes Originalbild) auf Haupt; eine der `KELLERWOLKE_HAUPT_ENDUNGEN` (Videos,
+Musik, Stücke von Videoströmen) immer auf Haupt; sonst entscheidet die Größe: kleiner als `KELLERWOLKE_SCHNELL_GRENZE`
+(1 MiB) Schnell, alles andere Haupt (KW-19: mit 16 MiB lagen fast alle Musikstücke, PDF und E-Books auf der SSD).
+Die verkleinerten Vorschauen der Kellerwolke liegen im Ordner vorschau auf der SSD. Ohne angekündigte Größe beginnt ein Upload auf Schnell und zieht
 beim Überschreiten der Grenze nach Haupt um. Auf Schnell bleibt immer `KELLERWOLKE_SCHNELL_RESERVE` frei; darunter
 oder ohne Schnell schreibt alles nach Haupt. Lesen sucht am vermerkten Ort, sonst in der anderen Klasse; die Apps
 merken davon nichts. Füllstand je Klasse und den Umzug zwischen ihnen zeigt Einstellungen, Speicherorte: ein Block

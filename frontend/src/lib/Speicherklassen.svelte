@@ -88,7 +88,8 @@
   <h2><i class="fa-solid fa-layer-group"></i> Speicherklassen</h2>
   {#if stand}
     <p class="karte-unter">
-      Schnell: kleiner als {groesseText(stand.grenze)} sowie {stand.endungen.join(", ")}. Alles andere: Haupt.
+      Schnell: kleiner als {groesseText(stand.grenze)}; {stand.endungen.join(", ")}{#if stand.typ_grenze} bis {groesseText(stand.typ_grenze)}{/if}.
+      Immer Haupt: {stand.haupt_endungen.join(", ")}. Alles andere: Haupt.
     </p>
     {#each stand.klassen as k (k.klasse)}
       <div class="speicherort">

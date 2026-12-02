@@ -100,7 +100,8 @@ class KlassenBlobStore:
         weicht auf Haupt aus, sobald er über die Grenze wächst (das bis dahin Geschriebene zieht mit). Liegt der
         Inhalt schon in einer Klasse, bleibt er dort (Dedup über beide Klassen)."""
         ort = self.ziel_fuer(name, groesse)
-        darf_wachsen = ort == HAUPT or self.regel.nach_typ(name)
+        grenze = self.regel.wachs_grenze(name)
+        darf_wachsen = ort == HAUPT or grenze is None
         store = self.klasse(ort)
         store._sichern()
         hasher = hashlib.sha256()
@@ -113,7 +114,7 @@ class KlassenBlobStore:
                     break
                 if max_bytes and geschrieben + len(brocken) > max_bytes:
                     raise DateiZuGross(f"Datei größer als {max_bytes} Bytes")
-                if not darf_wachsen and geschrieben + len(brocken) >= self.regel.grenze:
+                if not darf_wachsen and geschrieben + len(brocken) >= grenze:
                     f, tmp = self._nach_haupt(benutzer_id, f, tmp, store)
                     store, ort, darf_wachsen = self.haupt, HAUPT, True
                 hasher.update(brocken)

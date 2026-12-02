@@ -102,6 +102,42 @@ async def test_bild_und_json_immer_schnell(dienst, pool, benutzer_id):
     assert await _ort(pool, benutzer_id, werk) == SCHNELL
 
 
+def test_regel_mit_typ_grenze():
+    """KW-19: Bilder und Begleitdateien nur bis zur eigenen Grenze auf Schnell, große Originale auf Haupt."""
+    regel = Klassenregel(grenze=1000, endungen=frozenset({"jpg"}), haupt_endungen=frozenset({"flac"}), typ_grenze=4000)
+    assert regel.klasse("plakat.jpg", 3999) == SCHNELL and regel.klasse("original.jpg", 4000) == HAUPT
+    assert regel.klasse("plakat.jpg", None) == SCHNELL and regel.wachs_grenze("plakat.jpg") == 4000
+    assert regel.klasse("lied.flac", 10) == HAUPT and regel.wachs_grenze("a.bin") == 1000
+    assert REGEL.wachs_grenze("plakat.jpg") is None             # ohne typ_grenze wie bisher: gleich wie groß
+
+
+async def test_grosses_bild_weicht_beim_schreiben_auf_haupt_aus(pool, tmp_path, benutzer_id):
+    regel = Klassenregel(grenze=1000, endungen=frozenset({"jpg"}), typ_grenze=4000)
+    dienst = SpeicherDienst(pool, markierter_blobstore(tmp_path / "haupt"), markierter_blobstore(tmp_path / "schnell"), regel, reserve=0)
+    klein, gross = b"k" * 3000, b"g" * 6000
+    await dienst.datei_hochladen_strom(benutzer_id, None, "klein.jpg", Strom(klein))
+    knoten, _, _ = await dienst.datei_hochladen_strom(benutzer_id, None, "original.jpg", Strom(gross))
+    assert await _ort(pool, benutzer_id, klein) == SCHNELL
+    assert await _ort(pool, benutzer_id, gross) == HAUPT and not _liegt(tmp_path, SCHNELL, benutzer_id, gross)
+    assert await dienst.datei_lesen(benutzer_id, knoten["id"]) == gross
+
+
+async def test_umzug_bringt_grosses_bild_nach_haupt(pool, tmp_path, benutzer_id):
+    """KW-19: der Bestand von vorher (Bilder gleich wie groß auf Schnell) zieht nach der neuen Regel um."""
+    alt = SpeicherDienst(pool, markierter_blobstore(tmp_path / "haupt"), markierter_blobstore(tmp_path / "schnell"), REGEL, reserve=0)
+    gross, klein = b"O" * 6000, b"v" * 3000
+    await alt.datei_hochladen(benutzer_id, None, "original.jpg", gross)
+    await alt.datei_hochladen(benutzer_id, None, "vorschau.jpg", klein)
+    assert await _ort(pool, benutzer_id, gross) == SCHNELL
+    regel = Klassenregel(grenze=1000, endungen=frozenset({"jpg"}), typ_grenze=4000)
+    dienst = SpeicherDienst(pool, markierter_blobstore(tmp_path / "haupt"), markierter_blobstore(tmp_path / "schnell"), regel, reserve=0)
+    umzug = KlassenUmzug(pool, dienst.blobstore, 10**9, 1000, 60, 1_000_000)
+    await umzug.starten()
+    await asyncio.wait_for(umzug._aufgabe, 30)
+    assert umzug.ausgabe()["erledigt"] == 1
+    assert await _ort(pool, benutzer_id, gross) == HAUPT and await _ort(pool, benutzer_id, klein) == SCHNELL
+
+
 async def test_gleicher_inhalt_bleibt_in_seiner_klasse(dienst, pool, tmp_path, benutzer_id):
     daten = b"z" * 5000
     await dienst.datei_hochladen(benutzer_id, None, "gross.bin", daten)  # Haupt

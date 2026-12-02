@@ -92,14 +92,21 @@ class Einstellungen:
     # Leer heißt: keine Schnell-Klasse, alles liegt auf Haupt. Die Regel, was auf Schnell gehört, steht in
     # app/speicherklassen.py und nimmt ihre Werte von hier.
     schnell_pfad: str = _text("KELLERWOLKE_SCHNELL_PFAD", "")
-    # Kleiner als das (Bytes) geht auf Schnell; Dateien mit einer der Endungen immer (Bilder, JSON, NFO, Untertitel).
-    schnell_grenze: int = _zahl("KELLERWOLKE_SCHNELL_GRENZE", 16 * 1024 * 1024)
+    # Kleiner als das (Bytes) geht auf Schnell (KW-19: 1 MB statt 16 MB; darunter blieben fast alle Musikstücke, PDF,
+    # E-Books und Videostücke und füllten die SSD).
+    schnell_grenze: int = _zahl("KELLERWOLKE_SCHNELL_GRENZE", 1024 * 1024)
+    # Dateien mit einer der Schnell-Endungen (Bilder, JSON, NFO, Untertitel) gehen bis zu dieser Größe auf Schnell,
+    # größere (Originale) auf Haupt (KW-19); 0 heißt: gleich wie groß.
+    schnell_typ_grenze: int = _zahl("KELLERWOLKE_SCHNELL_TYP_GRENZE", 1024 * 1024)
     schnell_endungen: str = _text(
         "KELLERWOLKE_SCHNELL_ENDUNGEN",
         "jpg jpeg png webp gif avif heic heif bmp tif tiff svg ico json nfo srt vtt ass ssa sub idx sup",
     )
-    # Dateien mit diesen Endungen bleiben immer auf Haupt, auch kleine (Videos; Nutzer 29.11.2026).
-    haupt_endungen: str = _text("KELLERWOLKE_HAUPT_ENDUNGEN", "mp4 mkv avi webm m4v mov ts m2ts mpg mpeg wmv flv")
+    # Dateien mit diesen Endungen bleiben immer auf Haupt, auch kleine (Videos, Nutzer 29.11.2026; Musik und Stücke von
+    # Videoströmen wie m4s, KW-19).
+    haupt_endungen: str = _text("KELLERWOLKE_HAUPT_ENDUNGEN",
+                                "mp4 mkv avi webm m4v mov ts m2ts mpg mpeg wmv flv m4s "
+                                "mp3 flac ogg oga opus wav m4a aac wma aiff alac")
     # So viel bleibt auf der Schnell-Platte immer frei; darunter schreibt alles nach Haupt und der Umzug hält an.
     schnell_reserve: int = _zahl("KELLERWOLKE_SCHNELL_RESERVE", 50_000_000_000)
     # Drossel des Umzugs zwischen den Klassen: höchstens so viele Bytes und Dateien je Sekunde, eine nach der anderen;

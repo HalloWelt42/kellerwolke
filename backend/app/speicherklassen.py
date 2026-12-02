@@ -3,6 +3,11 @@
 Haupt sind die großen Platten (heute das NAS), Schnell ist ein zweiter Pool auf der SSD. Viele kleine Zugriffe
 (Plakate, werk.json, NFO, Untertitel) sollen die Platten nicht belasten; große Dateien gehören auf Haupt. Die Regel
 kennt nur Name und Größe, keine App: die Apps schreiben und lesen wie bisher.
+
+Schnell bleibt für Kleines (KW-19, aus KINO-198; Nutzer: "dass unser schneller Speicher nicht vollläuft, z.b.
+separat verkleinerte Bildausschnitte im schnellen Speicher, große originale Bilder nur im langsamen HDD"): auch Bilder
+und Begleitdateien nur bis `typ_grenze`, ein großes Original liegt auf Haupt; die verkleinerten Vorschauen der
+Kellerwolke liegen ohnehin auf der SSD (Ordner vorschau).
 """
 
 from __future__ import annotations
@@ -24,17 +29,18 @@ def endung(name: str | None) -> str:
 
 @dataclass(frozen=True)
 class Klassenregel:
-    """Eine der endungen: Schnell. Eine der haupt_endungen (Videos): Haupt, auch klein. Sonst nach Größe: kleiner als
-    grenze Schnell, alles andere Haupt."""
+    """Eine der endungen: Schnell bis typ_grenze (None: gleich wie groß), darüber Haupt. Eine der haupt_endungen
+    (Videos, Musik): Haupt, auch klein. Sonst nach Größe: kleiner als grenze Schnell, alles andere Haupt."""
 
     grenze: int
     endungen: frozenset[str]
     haupt_endungen: frozenset[str] = frozenset()
+    typ_grenze: int | None = None
 
     @classmethod
     def aus_einstellungen(cls, e) -> "Klassenregel":
         return cls(grenze=e.schnell_grenze, endungen=frozenset(e.schnell_endungen.lower().split()),
-                   haupt_endungen=frozenset(e.haupt_endungen.lower().split()))
+                   haupt_endungen=frozenset(e.haupt_endungen.lower().split()), typ_grenze=e.schnell_typ_grenze or None)
 
     def nach_typ(self, name: str | None) -> bool:
         """Gehört wegen seiner Art auf Schnell, gleich wie groß."""
@@ -48,12 +54,17 @@ class Klassenregel:
         """Ziel eines neuen Blocks. Ohne bekannte Größe beginnt er auf Schnell; wer beim Schreiben über die Grenze
         wächst, weicht auf Haupt aus (siehe KlassenBlobStore)."""
         if self.nach_typ(name):
-            return SCHNELL
+            return SCHNELL if groesse is None or self.typ_grenze is None or groesse < self.typ_grenze else HAUPT
         if self.nach_typ_haupt(name):
             return HAUPT
         if groesse is None or groesse < self.grenze:
             return SCHNELL
         return HAUPT
+
+    def wachs_grenze(self, name: str | None) -> int | None:
+        """Ab so vielen Bytes weicht ein Block ohne bekannte Größe beim Schreiben von Schnell auf Haupt aus; None: nie
+        (eine Schnell-Endung ohne typ_grenze)."""
+        return self.typ_grenze if self.nach_typ(name) else self.grenze
 
     @staticmethod
     def _regex(endungen) -> str | None:

@@ -176,7 +176,9 @@ export interface KlassenUmzug {
 export interface Speicherklassen {
   klassen: Speicherklasse[];
   grenze: number;
-  endungen: string[];
+  endungen: string[];             // bis typ_grenze auf Schnell
+  typ_grenze: number | null;      // null: gleich wie groß (KW-19)
+  haupt_endungen: string[];       // immer auf Haupt
   umzug: KlassenUmzug;
 }
 
