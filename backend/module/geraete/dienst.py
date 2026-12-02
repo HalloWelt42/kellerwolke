@@ -6,7 +6,13 @@ ihn ohne Anmeldung ein und bekommt einen eigenen Schlüssel, den es wie ein Sitz
 SHA-256 von Code und Schlüssel. Ein Gerät handelt mit den Rechten des Kontos, bis es getrennt oder das Konto gesperrt
 wird; "zuletzt gesehen" wird höchstens einmal je `GESEHEN_ABSTAND` geschrieben.
 
-Falsche Codes bremst `Bremse` je Absender: nach `VERSUCHE` Fehlern in `FENSTER` ist eine Weile Schluss.
+Eine App am Rechner (Art `app`, KW-26) koppelt ohne Code: sie meldet sich einmal mit Name und Passwort an und bekommt
+einen Schlüssel, der immer an eine App gebunden ist (`fuer_app`, siehe Schema 021). So entsteht über das Passwort nie
+ein Gerät mit vollem Recht über das Konto.
+
+Fehlversuche bremst je eine `Bremse`: falsche Codes je Absender, falsche Passwörter je Absender und Konto (die Apps
+mit eigener Anmeldung fragen alle von derselben Adresse aus; ein vergessenes Passwort soll nicht alle aussperren).
+Nach `VERSUCHE` Fehlern in `FENSTER` ist eine Weile Schluss.
 """
 
 from __future__ import annotations
@@ -15,12 +21,15 @@ import hashlib
 import re
 import secrets
 import time
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 
 from psycopg.rows import dict_row
 
 PRAEFIX = "kw_geraet_"
-ARTEN = ("webapp", "browser")
+ARTEN_KOPPELN = ("webapp", "browser")   # mit Code gekoppelt: Telefon, Tablet, Browser
+ART_APP = "app"                          # eigene App am Rechner, angemeldet mit Passwort (KW-26)
+ARTEN = (*ARTEN_KOPPELN, ART_APP)
 CODE_ZEICHEN = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 CODE_LAENGE = 8
 CODE_MINUTEN = 10
@@ -33,9 +42,13 @@ class CodeUngueltig(Exception):
 
 
 class ZuVieleVersuche(Exception):
-    def __init__(self, sekunden: int) -> None:
-        super().__init__("Zu viele falsche Codes. Versuch es in ein paar Minuten noch einmal.")
+    def __init__(self, sekunden: int, meldung: str) -> None:
+        super().__init__(meldung)
         self.sekunden = sekunden
+
+
+class AnmeldungAbgelehnt(Exception):
+    """Name oder Passwort falsch, Konto unbekannt, gesperrt oder ohne Passwort (bewusst nicht unterschieden)."""
 
 
 class GeraetNichtGefunden(Exception):
@@ -63,13 +76,15 @@ def ist_geraeteschluessel(token: str) -> bool:
 
 
 class Bremse:
-    """Merkt sich Fehlversuche je Absender im Prozess; ein Neustart vergisst sie (der Code ist ohnehin kurzlebig)."""
+    """Merkt sich Fehlversuche je Absender (oder einem anderen Merkmal) im Prozess; ein Neustart vergisst sie."""
 
     VERSUCHE = 5
     FENSTER = 600.0
     SPERRE = 300.0
+    HOECHSTENS = 10_000   # so viele Merkmale je Liste; darüber fällt das älteste heraus (Schutz vor vielen Namen)
 
-    def __init__(self) -> None:
+    def __init__(self, meldung: str) -> None:
+        self.meldung = meldung
         self._fehler: dict[str, list[float]] = {}
         self._gesperrt: dict[str, float] = {}
 
@@ -77,16 +92,24 @@ class Bremse:
         bis = self._gesperrt.get(absender, 0.0)
         jetzt = time.monotonic()
         if bis > jetzt:
-            raise ZuVieleVersuche(int(bis - jetzt) + 1)
+            raise ZuVieleVersuche(int(bis - jetzt) + 1, self.meldung)
         self._gesperrt.pop(absender, None)
 
     def fehlschlag(self, absender: str) -> None:
         jetzt = time.monotonic()
         liste = [t for t in self._fehler.get(absender, []) if t > jetzt - self.FENSTER] + [jetzt]
+        self._fehler.pop(absender, None)
         if len(liste) >= self.VERSUCHE:
-            self._gesperrt[absender] = jetzt + self.SPERRE
-            liste = []
-        self._fehler[absender] = liste
+            self._gesperrt = {m: bis for m, bis in self._gesperrt.items() if bis > jetzt}
+            self._ablegen(self._gesperrt, absender, jetzt + self.SPERRE)
+        else:
+            self._ablegen(self._fehler, absender, liste)
+
+    def _ablegen(self, ablage: dict, merkmal: str, wert) -> None:
+        ablage.pop(merkmal, None)
+        while len(ablage) >= self.HOECHSTENS:
+            ablage.pop(next(iter(ablage)))   # das älteste zuerst
+        ablage[merkmal] = wert
 
     def erfolg(self, absender: str) -> None:
         self._fehler.pop(absender, None)
@@ -95,7 +118,8 @@ class Bremse:
 class GeraeteDienst:
     def __init__(self, pool) -> None:
         self.pool = pool
-        self.bremse = Bremse()
+        self.bremse = Bremse("Zu viele falsche Codes. Versuch es in ein paar Minuten noch einmal.")
+        self.passwort_bremse = Bremse("Zu viele falsche Anmeldungen. Versuch es in ein paar Minuten noch einmal.")
 
     # --- Kopplung ------------------------------------------------------------------------------------------------
 
@@ -140,9 +164,8 @@ class GeraeteDienst:
         Anmeldung an dieser App (siehe Schema 021)."""
         self.bremse.pruefen(absender)
         name = geraetename_pruefen(name)
-        if art not in ARTEN:
+        if art not in ARTEN_KOPPELN:
             raise ValueError("Unbekannte Geräteart")
-        schluessel = PRAEFIX + secrets.token_urlsafe(32)
         async with self.pool.connection() as conn:
             async with conn.transaction():
                 async with conn.cursor(row_factory=dict_row) as cur:
@@ -154,16 +177,45 @@ class GeraeteDienst:
                     if not kopplung:
                         self.bremse.fehlschlag(absender)
                         raise CodeUngueltig("Dieser Code gilt nicht (mehr)")
-                    await cur.execute(
-                        "INSERT INTO geraet (benutzer_id, name, art, schluessel_hash, zuletzt_am, zuletzt_adresse, app) "
-                        "VALUES (%s,%s,%s,%s,now(),%s,%s) RETURNING *",
-                        (kopplung["benutzer_id"], name, art, _hash(schluessel), absender, (app or "").strip() or None))
-                    geraet = await cur.fetchone()
+                    geraet, schluessel = await self._anlegen(cur, kopplung["benutzer_id"], name, art, absender, app)
                     await cur.execute("UPDATE kopplung SET eingeloest_am=now(), geraet_id=%s WHERE id=%s",
                                       (geraet["id"], kopplung["id"]))
                     await cur.execute("SELECT * FROM benutzer WHERE id=%s", (kopplung["benutzer_id"],))
                     benutzer = await cur.fetchone()
         self.bremse.erfolg(absender)
+        return geraet, schluessel, benutzer
+
+    @staticmethod
+    async def _anlegen(cur, benutzer_id, name: str, art: str, absender: str, app: str | None) -> tuple[dict, str]:
+        """Neues Gerät mit frischem Schlüssel; liefert (Gerät, Schlüssel im Klartext). Gespeichert wird nur der Hash."""
+        schluessel = PRAEFIX + secrets.token_urlsafe(32)
+        await cur.execute(
+            "INSERT INTO geraet (benutzer_id, name, art, schluessel_hash, zuletzt_am, zuletzt_adresse, app) "
+            "VALUES (%s,%s,%s,%s,now(),%s,%s) RETURNING *",
+            (benutzer_id, name, art, _hash(schluessel), absender, (app or "").strip() or None))
+        return await cur.fetchone(), schluessel
+
+    async def anmelden(self, kennung: str, passwort: str, name: str, app: str, absender: str,
+                       konto_pruefen: Callable[[str, str], Awaitable[dict | None]]) -> tuple[dict, str, dict]:
+        """Eine App am Rechner meldet sich mit Name und Passwort an (KW-26). Liefert (Gerät, Schlüssel im Klartext,
+        Konto). Der Schlüssel gilt nur als Anmeldung an `app`; geprüft wird das Passwort von `konto_pruefen` (der
+        Auth-Dienst, konstante Zeit, nur aktive Konten). `ZuVieleVersuche` nach zu vielen Fehlern je Absender und
+        Konto, `AnmeldungAbgelehnt` bei falschem Namen, Passwort oder gesperrtem Konto."""
+        app = (app or "").strip()
+        if not app:
+            raise ValueError("Ohne App kein Schlüssel über das Passwort")
+        name = geraetename_pruefen(name)
+        merkmal = f"{absender}\x00{(kennung or '').strip().lower()}"
+        self.passwort_bremse.pruefen(merkmal)
+        benutzer = await konto_pruefen(kennung, passwort)
+        if not benutzer:
+            self.passwort_bremse.fehlschlag(merkmal)
+            raise AnmeldungAbgelehnt("Anmeldung fehlgeschlagen")
+        async with self.pool.connection() as conn:
+            async with conn.transaction():
+                async with conn.cursor(row_factory=dict_row) as cur:
+                    geraet, schluessel = await self._anlegen(cur, benutzer["id"], name, ART_APP, absender, app)
+        self.passwort_bremse.erfolg(merkmal)
         return geraet, schluessel, benutzer
 
     # --- Anmeldung mit dem Geräteschlüssel -----------------------------------------------------------------------

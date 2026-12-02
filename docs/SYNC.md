@@ -57,6 +57,52 @@ Falsche Codes werden je Absender gebremst (nach fünf Fehlern in zehn Minuten f�
 Auf dem iPhone hat die Web-App vom Home-Bildschirm einen eigenen Speicher, getrennt von Safari: dort wird der Code
 eingetippt, der QR-Code koppelt den Browser.
 
+## Apps am Rechner
+
+Eine eigene App am Rechner (etwa eine Desktop-App, die über den Posten eines Vorbaus mit ihrem Dienst spricht) koppelt
+ohne Code: Sie meldet sich einmal mit Name und Passwort an und wird ein gekoppeltes Gerät der Art `app` (KW-26). Der
+Schlüssel ist immer an eine App gebunden; über das Passwort entsteht so nie ein Gerät mit vollem Recht über das Konto.
+
+`POST /api/v1/geraete/anmelden`, ohne Sitzung, JSON:
+
+| Feld | Pflicht | Bedeutung |
+|---|---|---|
+| `kennung` | ja | Name oder Kürzel des Kontos (Groß und Klein egal) |
+| `passwort` | ja | Passwort des Kontos; wird nirgends gespeichert |
+| `name` | ja | Gerätename, 1 bis 60 Zeichen, etwa "Klartext auf MacBook" |
+| `fuer_app` | ja | App, für die der Schlüssel gilt, nach den Regeln für App-Namen (1 bis 60 Zeichen, ohne `/` und `\`, nicht mit Punkt beginnend), etwa "Vorbau Pi" |
+
+Die Art steht fest (`app`); weitere Felder werden nicht beachtet.
+
+Antwort 201, wie beim Koppeln:
+
+```json
+{
+  "schluessel": "kw_geraet_...",
+  "geraet": {"id": "<uuid>", "name": "Klartext auf MacBook", "art": "app", "gekoppelt_am": "...",
+             "zuletzt_am": "...", "zuletzt_adresse": "...", "app": "Vorbau Pi", "dieses": true},
+  "benutzer": {"id": "<uuid>", "name": "...", "kuerzel": null, "rolle": "admin", "aktiv": true}
+}
+```
+
+| Code | Wann | `detail` |
+|---|---|---|
+| 401 | Name oder Passwort falsch, Konto unbekannt, gesperrt oder ohne Passwort (bewusst nicht unterschieden) | "Anmeldung fehlgeschlagen" |
+| 422 | Feld fehlt, `fuer_app` oder `name` leer, zu lang oder kein gültiger App-Name | lesbare Meldung zum Feld |
+| 429 | zu viele falsche Passwörter; Kopf `Retry-After` in Sekunden | "Zu viele falsche Anmeldungen. ..." |
+
+Danach gilt der Schlüssel im Kopf `X-Kellerwolke-Sitzung` wie jeder Geräteschlüssel einer App: `GET
+/api/v1/auth/status` meldet `angemeldet`, das Konto und `app` (so prüft der Posten des Appkerns), an Dateien kommt er
+nicht (403). Er läuft nicht ab und endet durch Trennen unter Einstellungen, Geräte (`DELETE /api/v1/geraete/{id}`),
+durch Abmelden mit dem Schlüssel selbst (`POST /api/v1/auth/logout`, das Gerät trennt sich) oder solange das Konto
+gesperrt ist.
+
+Das Passwort prüft dieselbe Stelle wie die Anmeldung im Browser (konstante Prüfzeit, nur aktive Konten). Falsche
+Passwörter bremst eine eigene Bremse je Absender und Konto (fünf Fehler in zehn Minuten, dann fünf Minuten 429; ein
+Erfolg setzt sie zurück): Die Posten der Apps fragen alle von derselben Adresse, ein vergessenes Passwort soll nicht
+alle anderen Konten aussperren. Die Bremse der Codes bleibt davon getrennt. Welche Konten eine App nutzen dürfen,
+entscheidet die App selbst (im Posten etwa `VORBAU_ERLAUBT`), nicht die Kellerwolke.
+
 ## Fortsetzbare Uploads
 
 Ein Telefon verliert die Verbindung oder legt die App schlafen; eine große Datei soll dann nicht von vorn beginnen.

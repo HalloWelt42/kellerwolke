@@ -1,10 +1,11 @@
 // Rund ums Koppeln eines Geräts: Code anzeigen und lesen, Link für den QR-Code, Art und Namensvorschlag,
 // Texte zu "zuletzt gesehen". Entwurf: mockups/geraete.html und mockups/geraete-mobil.html.
-import type { Geraet, GeraeteArt } from "./types";
+import type { Geraet, GeraeteArt, KoppelArt } from "./types";
 import { datum } from "./format";
 
 export const CODE_LAENGE = 8;
-export const ART_TEXT: Record<GeraeteArt, string> = { webapp: "Web-App", browser: "Browser" };
+// app: eine eigene App am Rechner, die sich einmal mit Name und Passwort angemeldet hat (KW-26)
+export const ART_TEXT: Record<GeraeteArt, string> = { webapp: "Web-App", browser: "Browser", app: "App am Rechner" };
 // Ab hier gilt ein Gerät als lange nicht gesehen; nur ein Hinweis, getrennt wird nichts von selbst.
 export const LANGE_NICHT_TAGE = 60;
 const LINK_MARKE = "koppeln=";
@@ -38,7 +39,7 @@ export function codeAusText(text: string): string {
 }
 
 // Als Web-App vom Home-Bildschirm gestartet oder im Browser; auf dem iPhone haben beide getrennte Speicher.
-export function geraeteArt(): GeraeteArt {
+export function geraeteArt(): KoppelArt {
   const eigenstaendig =
     window.matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true;
   return eigenstaendig ? "webapp" : "browser";
@@ -52,7 +53,8 @@ export function namensvorschlag(): string {
   return "Rechner";
 }
 
-export function geraetSymbol(g: Pick<Geraet, "name">): string {
+export function geraetSymbol(g: Pick<Geraet, "name" | "art">): string {
+  if (g.art === "app") return "fa-desktop";
   if (/tablet/i.test(g.name)) return "fa-tablet-screen-button";
   if (/rechner|laptop/i.test(g.name)) return "fa-laptop";
   return "fa-mobile-screen";
@@ -78,6 +80,11 @@ export function zuletztText(g: Geraet): string {
   if (s < 86400) return `zuletzt gesehen vor ${anzahl(Math.round(s / 3600), "einer Stunde", "Stunden")}`;
   if (s < 30 * 86400) return `zuletzt gesehen vor ${anzahl(Math.round(s / 86400), "einem Tag", "Tagen")}`;
   return `zuletzt am ${datum(g.zuletzt_am)}`;
+}
+
+// Eine App am Rechner hat sich angemeldet, alles andere wurde mit Code gekoppelt.
+export function seitText(g: Pick<Geraet, "art" | "gekoppelt_am">): string {
+  return `${g.art === "app" ? "angemeldet" : "gekoppelt"} am ${datum(g.gekoppelt_am)}`;
 }
 
 // Restzeit eines Codes als m:ss.

@@ -169,6 +169,8 @@ gekoppeltes Gerät). Diese Anmeldung gilt nur zur Erkennung (Entscheidung 17.10.
 
 - `POST /api/v1/auth/login` mit `fuer_app` und `POST /api/v1/geraete/koppeln` mit `fuer_app` liefern eine Sitzung
   oder einen Geräteschlüssel, der den Namen der App trägt. `GET /api/v1/auth/status` nennt ihn in `app`.
+- Eine App am Rechner meldet sich mit `POST /api/v1/geraete/anmelden` (Name, Passwort, Gerätename, `fuer_app` Pflicht)
+  an und bekommt einen Geräteschlüssel der Art `app`, ohne Ablauf; Einzelheiten in `docs/SYNC.md`, Apps am Rechner.
 - Mit einer solchen Anmeldung gibt es keine Dateien, keine Zugänge, keine Verwaltung (403); Status und Abmelden gehen.
 - Die Geräteliste der Kellerwolke zeigt, für welche App ein Gerät gekoppelt ist.
 

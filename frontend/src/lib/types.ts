@@ -266,8 +266,9 @@ export interface AppZugangNeu {
   schluessel: string;
 }
 
-// Gekoppelte Geräte (Einstellungen, Geräte; Anmeldung mit Code)
-export type GeraeteArt = "webapp" | "browser";
+// Gekoppelte Geräte (Einstellungen, Geräte; Anmeldung mit Code, eine App am Rechner mit Passwort)
+export type KoppelArt = "webapp" | "browser";
+export type GeraeteArt = KoppelArt | "app";
 
 export interface Geraet {
   id: string;

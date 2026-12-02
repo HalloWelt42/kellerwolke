@@ -96,12 +96,11 @@ class AuthDienst:
             async with conn.transaction():
                 await conn.execute(f"UPDATE benutzer SET {', '.join(felder)} WHERE id=%s", werte)
 
-    async def anmelden(self, kennung, klartext, app: str | None = None) -> str | None:
-        """Neue Sitzung bei passendem Passwort; mit app gilt sie nur als Anmeldung an dieser App."""
+    async def konto_pruefen(self, kennung, klartext) -> dict | None:
+        """Das aktive Konto zu Name/Kürzel und Passwort, sonst None (unbekannt, gesperrt, ohne Passwort, falsch).
+        Prüft immer einen Hash (echt oder Dummy): konstante Zeit, kein Orakel für vorhandene Namen. Einzige Stelle, an
+        der ein Passwort geprüft wird (Sitzung, WebDAV, Geräteanmeldung)."""
         async with self.pool.connection() as conn:
-            # Abgelaufene Sitzungen beilaeufig aufraeumen.
-            async with conn.transaction():
-                await conn.execute("DELETE FROM sitzung WHERE ablauf <= now()")
             async with conn.cursor(row_factory=dict_row) as cur:
                 await cur.execute(
                     "SELECT * FROM benutzer WHERE aktiv AND "
@@ -109,11 +108,22 @@ class AuthDienst:
                     (kennung, kennung),
                 )
                 benutzer = await cur.fetchone()
-            # Immer einen Hash pruefen (echt oder Dummy) - konstante Zeit.
-            gespeichert = (benutzer["passwort_hash"] if benutzer else None) or _DUMMY_HASH
-            passwort_ok = await self._passwort_pruefen(klartext, gespeichert)
-            if not benutzer or not benutzer["passwort_hash"] or not passwort_ok:
-                return None
+        gespeichert = (benutzer["passwort_hash"] if benutzer else None) or _DUMMY_HASH
+        passwort_ok = await self._passwort_pruefen(klartext, gespeichert)
+        if not benutzer or not benutzer["passwort_hash"] or not passwort_ok:
+            return None
+        return benutzer
+
+    async def anmelden(self, kennung, klartext, app: str | None = None) -> str | None:
+        """Neue Sitzung bei passendem Passwort; mit app gilt sie nur als Anmeldung an dieser App."""
+        async with self.pool.connection() as conn:
+            # Abgelaufene Sitzungen beilaeufig aufraeumen.
+            async with conn.transaction():
+                await conn.execute("DELETE FROM sitzung WHERE ablauf <= now()")
+        benutzer = await self.konto_pruefen(kennung, klartext)
+        if not benutzer:
+            return None
+        async with self.pool.connection() as conn:
             token = secrets.token_urlsafe(32)
             ablauf = datetime.now(timezone.utc) + timedelta(days=_GUELTIG_TAGE)
             async with conn.transaction():
@@ -134,17 +144,8 @@ class AuthDienst:
             if benutzer:
                 return benutzer
         self._basis.pop(schluessel, None)
-        async with self.pool.connection() as conn:
-            async with conn.cursor(row_factory=dict_row) as cur:
-                await cur.execute(
-                    "SELECT * FROM benutzer WHERE aktiv AND "
-                    "(lower(name)=lower(%s) OR lower(kuerzel)=lower(%s))",
-                    (kennung, kennung),
-                )
-                benutzer = await cur.fetchone()
-        gespeichert = (benutzer["passwort_hash"] if benutzer else None) or _DUMMY_HASH
-        ok = await self._passwort_pruefen(klartext, gespeichert)
-        if not benutzer or not benutzer["passwort_hash"] or not ok:
+        benutzer = await self.konto_pruefen(kennung, klartext)
+        if not benutzer:
             return None
         if len(self._basis) >= _BASIS_HOECHSTENS:
             self._basis.pop(next(iter(self._basis)))  # ältester Eintrag zuerst

@@ -3,6 +3,9 @@
 Am Rechner: `POST /api/v1/geraete/kopplung` erzeugt einen Code, `GET .../kopplung/{id}` sagt, ob ein Gerät ihn
 eingelöst hat. Auf dem Gerät, ohne Anmeldung: `POST /api/v1/geraete/koppeln` mit Code, Name und Art liefert den
 Schlüssel; er geht danach im Kopf `X-Kellerwolke-Sitzung` mit wie ein Sitzungs-Token.
+
+Eine App am Rechner (KW-26): `POST /api/v1/geraete/anmelden` mit Name, Passwort, Gerätename und `fuer_app` liefert
+ebenso einen Schlüssel, Art `app`, immer an diese App gebunden.
 """
 
 from __future__ import annotations
@@ -14,13 +17,16 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator
 
-from app.abhaengig import absender, aktueller_benutzer, hole_geraete
+from app.abhaengig import absender, aktueller_benutzer, hole_auth, hole_geraete
+from module.appzugang.dienst import app_name_pruefen
 from module.auth.modelle import BenutzerAus
-from module.geraete.dienst import CodeUngueltig, GeraetNichtGefunden, ZuVieleVersuche, geraetename_pruefen
+from module.geraete.dienst import (AnmeldungAbgelehnt, CodeUngueltig, GeraetNichtGefunden, ZuVieleVersuche,
+                                   geraetename_pruefen)
 
 router = APIRouter(prefix="/api/v1/geraete", tags=["geraete"])
 
-GeraeteArt = Literal["webapp", "browser"]
+KoppelArt = Literal["webapp", "browser"]           # mit Code gekoppelt
+GeraeteArt = Literal["webapp", "browser", "app"]   # app: eigene App am Rechner, angemeldet mit Passwort (KW-26)
 
 
 class GeraetAus(BaseModel):
@@ -45,7 +51,7 @@ class KopplungAus(BaseModel):
 class KoppelnEingabe(BaseModel):
     code: str
     name: str
-    art: GeraeteArt
+    art: KoppelArt
     fuer_app: str | None = Field(None, min_length=1, max_length=60)   # Gerät koppelt eine eigene App, nicht die Kellerwolke
 
     @field_validator("name")
@@ -54,7 +60,27 @@ class KoppelnEingabe(BaseModel):
         return geraetename_pruefen(wert)
 
 
+class AnmeldenEingabe(BaseModel):
+    """Anmeldung einer App am Rechner. `fuer_app` ist Pflicht: über das Passwort entsteht nie ein Gerät mit vollem
+    Recht über das Konto. Es gelten die Regeln für App-Namen der Kellerwolke (1 bis 60 Zeichen, ohne / und \\)."""
+    kennung: str
+    passwort: str
+    name: str
+    fuer_app: str
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, wert: str) -> str:
+        return geraetename_pruefen(wert)
+
+    @field_validator("fuer_app")
+    @classmethod
+    def _fuer_app(cls, wert: str) -> str:
+        return app_name_pruefen(wert)
+
+
 class KoppelnAntwort(BaseModel):
+    """Antwort auf Koppeln und Anmelden: der Schlüssel steht nur hier einmal im Klartext."""
     schluessel: str
     geraet: GeraetAus
     benutzer: BenutzerAus
@@ -133,6 +159,22 @@ async def koppeln(eingabe: KoppelnEingabe, request: Request, geraete=Depends(hol
     except CodeUngueltig:
         raise HTTPException(status_code=404, detail="Dieser Code gilt nicht (mehr). Er gilt zehn Minuten und nur "
                                                     "einmal; erzeug am Rechner einen neuen.")
+    return KoppelnAntwort(schluessel=schluessel, geraet=_geraet(geraet, {"geraet_id": geraet["id"]}),
+                          benutzer=BenutzerAus.model_validate(benutzer))
+
+
+@router.post("/anmelden", response_model=KoppelnAntwort, status_code=201)
+async def anmelden(eingabe: AnmeldenEingabe, request: Request, geraete=Depends(hole_geraete), auth=Depends(hole_auth)):
+    """Ohne Sitzung: Name und Passwort sind der Nachweis. Für Programme wie eine Desktop-App, meist über einen Posten
+    (der Appkern setzt `fuer_app` auf den Namen seiner App in der Kellerwolke)."""
+    try:
+        geraet, schluessel, benutzer = await geraete.anmelden(eingabe.kennung, eingabe.passwort, eingabe.name,
+                                                              eingabe.fuer_app, absender(request) or "",
+                                                              auth.konto_pruefen)
+    except ZuVieleVersuche as f:
+        raise HTTPException(status_code=429, detail=str(f), headers={"Retry-After": str(f.sekunden)})
+    except AnmeldungAbgelehnt:
+        raise HTTPException(status_code=401, detail="Anmeldung fehlgeschlagen")
     return KoppelnAntwort(schluessel=schluessel, geraet=_geraet(geraet, {"geraet_id": geraet["id"]}),
                           benutzer=BenutzerAus.model_validate(benutzer))
 

@@ -4,11 +4,10 @@
   import { onDestroy } from "svelte";
   import * as api from "./api";
   import { abmelden } from "./auth.svelte";
-  import { datum } from "./format";
   import Modal from "./Modal.svelte";
   import QrCode from "./QrCode.svelte";
   import {
-    ART_TEXT, codeAnzeige, geraetSymbol, koppelLink, langeNichtGesehen, restText, zuletztText,
+    ART_TEXT, codeAnzeige, geraetSymbol, koppelLink, langeNichtGesehen, restText, seitText, zuletztText,
   } from "./kopplung";
   import type { Geraet, Kopplung } from "./types";
 
@@ -188,7 +187,7 @@
           </div>
         {/if}
         <div class="zg-meta">
-          {ART_TEXT[g.art]} · gekoppelt am {datum(g.gekoppelt_am)}{#if g.zuletzt_adresse} · aus {g.zuletzt_adresse}{/if}{#if alt} · Wird es nicht mehr benutzt, trenn es.{/if}
+          {ART_TEXT[g.art]} · {seitText(g)}{#if g.zuletzt_adresse} · aus {g.zuletzt_adresse}{/if}{#if alt} · Wird es nicht mehr benutzt, trenn es.{/if}
         </div>
       </div>
       {#if umbenennen?.id !== g.id}
@@ -213,7 +212,8 @@
 
 <p class="fussnote">
   Ein Code gilt zehn Minuten und nur einmal; mehrere falsche Versuche hintereinander bremsen die Kopplung kurz aus.
-  Anmeldungen im Browser mit Passwort bleiben, wie sie sind, und erscheinen hier nicht.
+  Anmeldungen im Browser mit Passwort bleiben, wie sie sind, und erscheinen hier nicht. Eine App am Rechner meldet
+  sich einmal mit Passwort an und steht dann hier; ihr Schlüssel gilt nur für diese App.
 </p>
 
 {#if trennen}

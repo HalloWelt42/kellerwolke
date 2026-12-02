@@ -191,5 +191,10 @@ Sicherung des Pi (siehe [[Grundlage Pi]]).
   (`tools/zertifikat.sh --pruefen`, dann `tools/zertifikat.sh` und `sudo systemctl restart kellerwolke-web`).
 - Ein Code zum Koppeln "gilt nicht": er stammt aus einer anderen Kellerwolke (etwa der Entwicklung am Mac); die Apps
   hängen an {{adresse}}.
+- Eine App am Rechner soll nicht mehr angemeldet sein (Rechner weg, verkauft): unter Einstellungen, Geräte den Eintrag
+  der Art "App am Rechner" trennen; in der Kellerwolke gilt sein Schlüssel sofort nicht mehr, am Posten des Vorbaus
+  nach höchstens einer Minute.
+- Die Anmeldung einer App am Rechner meldet "Zu viele falsche Anmeldungen": nach fünf falschen Passwörtern für ein
+  Konto ist es fünf Minuten gesperrt (je Absender und Konto, andere Konten nicht).
 - Das Ausrollen bricht am Ende mit "meldet ... statt ..." ab: Adresse oder Port im Ziel (`handbuch ziel kellerwolke`)
   passen nicht zur `.env` auf dem Pi, oder der Dienst `kellerwolke-web` läuft nicht.

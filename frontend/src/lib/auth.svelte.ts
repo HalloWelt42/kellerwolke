@@ -3,7 +3,7 @@ import { playerZuruecksetzen } from "./player.svelte";
 import { kontoVerlassen } from "./zustand.svelte";
 import { schliesseVollansicht } from "./vorschau.svelte";
 import { verwaltungSchliessen } from "./verwaltung.svelte";
-import type { Benutzer, GeraeteArt } from "./types";
+import type { Benutzer, KoppelArt } from "./types";
 
 export const auth = $state<{
   geladen: boolean;
@@ -62,7 +62,7 @@ export async function anmelden(kennung: string, passwort: string): Promise<void>
 }
 
 // Anmelden mit einem Kopplungscode vom Rechner: das Gerät bleibt angemeldet, bis es getrennt wird.
-export async function mitCodeKoppeln(code: string, name: string, art: GeraeteArt): Promise<void> {
+export async function mitCodeKoppeln(code: string, name: string, art: KoppelArt): Promise<void> {
   const benutzer = await api.koppeln(code, name, art);
   await zugangEinrichten();
   auth.benutzer = benutzer;

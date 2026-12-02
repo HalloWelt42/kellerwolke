@@ -8,9 +8,9 @@ import type {
   ExternEintrag,
   Folge,
   Freigabe,
-  GeraeteArt,
   Geraet,
   Knoten,
+  KoppelArt,
   Konto,
   Kopplung,
   Pfadteil,
@@ -498,7 +498,7 @@ export function zugangLoeschen(id: string): Promise<void> {
 
 // --- Gekoppelte Geräte ------------------------------------------------------
 // Das Gerät löst den Code ohne Anmeldung ein; sein Schlüssel geht danach wie ein Sitzungs-Token mit.
-export async function koppeln(code: string, name: string, art: GeraeteArt): Promise<Benutzer> {
+export async function koppeln(code: string, name: string, art: KoppelArt): Promise<Benutzer> {
   const daten = await hole<{ schluessel: string; benutzer: Benutzer }>("/v1/geraete/koppeln", {
     method: "POST",
     body: JSON.stringify({ code, name, art }),
