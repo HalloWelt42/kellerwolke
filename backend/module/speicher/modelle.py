@@ -32,6 +32,8 @@ class KnotenAus(BaseModel):
     geaendert_am: datetime
     # Groesse der aktuellen Version (Dateien); bei Ordnern/Externen None.
     groesse: int | None = None
+    # Speicher, auf denen die Blöcke der aktuellen Version liegen (KW-21: haupt, schnell); None bei Ordnern und Externen.
+    speicher: list[str] | None = None
     # Anzahl nicht geloeschter Kinder (fuer den Ordner-Zaehler); None ausserhalb der Liste.
     kinder_anzahl: int | None = None
     # Vom Nutzer als Favorit markiert.
@@ -94,6 +96,13 @@ class KontoAus(BaseModel):
     name: str
 
 
+class SpeicherArtAus(BaseModel):
+    """Ein Speicher, wie die Oberfläche ihn zeigt (KW-21)."""
+    klasse: str                  # haupt | schnell (später weitere)
+    name: str                    # etwa SSD, HDD
+    medium: str                  # ssd | hdd: das Symbol
+
+
 class SpeicherStatusAus(BaseModel):
     benutzt: int                 # durch Kellerwolke belegt (Summe der Bloecke)
     quota: int | None = None     # konto-Kontingent, falls gesetzt
@@ -101,6 +110,7 @@ class SpeicherStatusAus(BaseModel):
     frei: int | None = None      # freier Platz auf dem Datentraeger
     ort: str | None = None       # aktueller Pfad des Objekt-Pools
     verfuegbar: bool = True       # ist der Objekt-Pool gerade erreichbar?
+    speicher: list[SpeicherArtAus] = []   # die eingerichteten Speicher mit Name und Art (KW-21)
 
 
 class VersionAus(BaseModel):

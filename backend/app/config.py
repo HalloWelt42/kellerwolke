@@ -92,6 +92,12 @@ class Einstellungen:
     # Leer heißt: keine Schnell-Klasse, alles liegt auf Haupt. Die Regel, was auf Schnell gehört, steht in
     # app/speicherklassen.py und nimmt ihre Werte von hier.
     schnell_pfad: str = _text("KELLERWOLKE_SCHNELL_PFAD", "")
+    # Wie die Klassen heißen und auf welcher Art Platte sie liegen (KW-21; Nutzer: "in kellerwolke muss der
+    # Speicherunterschied SSD HDD erkennbar sein"); Art ssd oder hdd bestimmt das Symbol an jeder Datei.
+    haupt_name: str = _text("KELLERWOLKE_HAUPT_NAME", "HDD")
+    haupt_medium: str = _text("KELLERWOLKE_HAUPT_MEDIUM", "hdd")
+    schnell_name: str = _text("KELLERWOLKE_SCHNELL_NAME", "SSD")
+    schnell_medium: str = _text("KELLERWOLKE_SCHNELL_MEDIUM", "ssd")
     # Kleiner als das (Bytes) geht auf Schnell.
     schnell_grenze: int = _zahl("KELLERWOLKE_SCHNELL_GRENZE", 16 * 1024 * 1024)
     # Dateien mit einer der Schnell-Endungen (Bilder, JSON, NFO, Untertitel) gehen bis zu dieser Größe auf Schnell,

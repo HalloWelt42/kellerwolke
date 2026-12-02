@@ -17,7 +17,11 @@ ZIEL_SPALTEN = ("coalesce(v.groesse, zv.groesse) AS groesse, coalesce(v.inhalt_h
                 "z.name AS ziel_name, z.etag AS ziel_etag, (k.typ = 'verweis' AND z.id IS NULL) AS verwaist, "
                 "(SELECT count(*) FROM knoten r WHERE r.ziel_id = k.id AND NOT r.geloescht) AS verweis_anzahl, "
                 "CASE WHEN k.typ = 'verweis' THEN (SELECT m.app FROM datei_meta m WHERE m.knoten_id = k.id) END "
-                "AS verweis_app")
+                "AS verweis_app, "
+                # Speicher der Blöcke (KW-21): wo die aktuelle Version liegt, bei einem Verweis die des Originals
+                "(SELECT array_agg(DISTINCT b.ort ORDER BY b.ort) FROM chunk c JOIN blob b "
+                "ON b.besitzer_id = coalesce(z.besitzer_id, k.besitzer_id) AND b.hash = c.blob_hash "
+                "WHERE c.version_id = coalesce(v.id, zv.id)) AS speicher")
 _VERSION_JOIN = "LEFT JOIN version v ON v.id = k.aktuelle_version_id "
 # Verweise, die ein Original mit in den Papierkorb genommen hat (KW-10): gleiche Wurzel, aber nicht in deren Teilbaum
 # (der Elternordner ist weder die Wurzel noch mit ihr gelöscht). Alias r; die Wurzel prüft der Aufrufer.

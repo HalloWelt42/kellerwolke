@@ -49,6 +49,7 @@ export interface Knoten {
   verweis_anzahl?: number;
   verweis_app?: string | null; // App, die den Verweis angelegt hat
   sha256?: string | null; // Prüfsumme des Inhalts der aktuellen Version
+  speicher?: string[] | null; // Speicher der Blöcke (KW-21); null bei Ordnern und Externen
 }
 
 // Was das Löschen mitnähme (Folgenvorschau): ein Begleiter oder ein Verweis von anderswo, mit Ordnerpfad.
@@ -135,6 +136,14 @@ export interface SpeicherStatus {
   frei?: number | null;
   ort?: string | null;
   verfuegbar?: boolean;
+  speicher?: SpeicherArt[];  // die eingerichteten Speicher (KW-21)
+}
+
+/** Ein Speicher, wie die Oberfläche ihn zeigt (KW-21): Klasse, Name (SSD, HDD) und Art der Platte */
+export interface SpeicherArt {
+  klasse: string;
+  name: string;
+  medium: "ssd" | "hdd";
 }
 
 export interface Verschiebung {

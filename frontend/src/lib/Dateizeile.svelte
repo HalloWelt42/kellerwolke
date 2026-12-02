@@ -4,6 +4,7 @@
   import { anfrageStand } from "./anfragestand";
   import { player, aktuelleSpur } from "./player.svelte";
   import Dauer from "./medien/Dauer.svelte";
+  import SpeicherZeichen from "./SpeicherZeichen.svelte";
   import { istVerweis, liestInhalt, mitVerweisen, verweiseText } from "./knoten";
 
   export type RowAktion =
@@ -255,7 +256,7 @@
   <span class="z-meta z-dauer">
     {#if art === "audio" || art === "video"}<Dauer m={k} {art} />{/if}
   </span>
-  <span class="z-meta">{metaText}</span>
+  <span class="z-meta">{#if k.typ !== "ordner"}<SpeicherZeichen speicher={k.speicher} />{/if}{metaText}</span>
   <span class="z-meta z-geaendert">{datum(k.geaendert_am)}</span>
 
   <span class="z-akt">

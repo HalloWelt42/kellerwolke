@@ -4,16 +4,19 @@
   import * as api from "./api";
   import type { Speicherklasse, Speicherklassen } from "./types";
   import { groesseText, zeitText } from "./format";
+  import { ladeSpeicher, zustand } from "./zustand.svelte";
 
   let stand = $state<Speicherklassen | null>(null);
   let fehler = $state("");
   let sendet = $state(false);
   let timer: ReturnType<typeof setTimeout> | null = null;
 
-  const NAMEN: Record<string, { name: string; symbol: string }> = {
-    haupt: { name: "Haupt", symbol: "fa-hard-drive" },
-    schnell: { name: "Schnell", symbol: "fa-bolt" },
-  };
+  // Name und Art je Speicher vom Server (KW-21: SSD und HDD statt Schnell und Haupt; später weitere SSDs)
+  const SYMBOL: Record<string, string> = { ssd: "fa-microchip", hdd: "fa-hard-drive" };
+  const NAMEN = $derived<Record<string, { name: string; symbol: string }>>(
+    Object.fromEntries((zustand.speicher?.speicher ?? []).map((s) => [s.klasse, { name: s.name, symbol: SYMBOL[s.medium] ?? SYMBOL.hdd }])),
+  );
+  const name = (klasse: string, sonst: string) => NAMEN[klasse]?.name ?? sonst;
 
   const umzug = $derived(stand?.umzug ?? null);
   const hatSchnell = $derived(!!stand?.klassen.some((k) => k.klasse === "schnell"));
@@ -77,6 +80,7 @@
 
   onMount(() => {
     laden();
+    if (!zustand.speicher) void ladeSpeicher();          // Namen und Art der Speicher (KW-21)
     return () => {
       if (timer) clearTimeout(timer);
       timer = null;
@@ -88,8 +92,8 @@
   <h2><i class="fa-solid fa-layer-group"></i> Speicherklassen</h2>
   {#if stand}
     <p class="karte-unter">
-      Schnell: kleiner als {groesseText(stand.grenze)}; {stand.endungen.join(", ")}{#if stand.typ_grenze} bis {groesseText(stand.typ_grenze)}{/if}.
-      Immer Haupt: {stand.haupt_endungen.join(", ")}. Alles andere: Haupt.
+      {name("schnell", "Schnell")}: kleiner als {groesseText(stand.grenze)}; {stand.endungen.join(", ")}{#if stand.typ_grenze} bis {groesseText(stand.typ_grenze)}{/if}.
+      Immer {name("haupt", "Haupt")}: {stand.haupt_endungen.join(", ")}. Alles andere: {name("haupt", "Haupt")}.
     </p>
     {#each stand.klassen as k (k.klasse)}
       <div class="speicherort">

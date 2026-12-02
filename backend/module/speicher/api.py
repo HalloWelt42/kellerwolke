@@ -19,6 +19,7 @@ from app.abhaengig import (
 from app.auslieferung import dateiname_kopf, inhalt_antwort
 from app.config import EINSTELLUNGEN
 from app.inhaltstyp import inhaltstyp_aus_name
+from app.speicherklassen import beschreibungen
 from app.ports import DateiZuGross
 from module.speicher.begleiter import GruppeKonflikt
 from module.speicher.dienst import ArchivZuGross, NameBelegt, ZielUngueltig
@@ -33,6 +34,7 @@ from module.speicher.modelle import (
     OrdnerEingabe,
     PfadAus,
     PfadteilAus,
+    SpeicherArtAus,
     SpeicherStatusAus,
     TeilenEingabe,
     UmbenennenEingabe,
@@ -55,6 +57,7 @@ async def speicher_status(benutzer=Depends(aktueller_benutzer), speicher=Depends
         frei=s.get("frei"),
         ort=s.get("ort"),
         verfuegbar=s.get("verfuegbar", True),
+        speicher=[SpeicherArtAus(klasse=b.klasse, name=b.name, medium=b.medium) for b in beschreibungen(EINSTELLUNGEN)],
     )
 
 

@@ -19,6 +19,29 @@ SCHNELL = "schnell"
 KLASSEN = (HAUPT, SCHNELL)
 
 
+MEDIEN = ("ssd", "hdd")
+
+
+@dataclass(frozen=True)
+class Speicherbeschreibung:
+    """Ein Speicher, wie die Oberfläche ihn zeigt (KW-21): Klasse, Name und Art der Platte. Heute zwei; weitere SSDs
+    kommen später als weitere Einträge dazu (in Planung), die Anzeige nimmt, was hier steht."""
+
+    klasse: str
+    name: str
+    medium: str
+
+
+def beschreibungen(e) -> list[Speicherbeschreibung]:
+    """Die eingerichteten Speicher; Schnell nur, wenn ein Pfad dafür gesetzt ist."""
+    def art(m: str) -> str:
+        return m.lower() if m.lower() in MEDIEN else "hdd"
+    aus = [Speicherbeschreibung(HAUPT, e.haupt_name, art(e.haupt_medium))]
+    if e.schnell_pfad:
+        aus.append(Speicherbeschreibung(SCHNELL, e.schnell_name, art(e.schnell_medium)))
+    return aus
+
+
 def andere(klasse: str) -> str:
     return SCHNELL if klasse == HAUPT else HAUPT
 

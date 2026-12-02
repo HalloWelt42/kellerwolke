@@ -2,6 +2,7 @@
   import type { Browser } from "./browser.svelte";
   import * as api from "./api";
   import { symbol, groesseText, datum, typLabel, rolleText } from "./format";
+  import SpeicherZeichen from "./SpeicherZeichen.svelte";
   import type { AppAktion, Knoten, VerweisEintrag } from "./types";
   import { istDateiartig, istVerweis, liestInhalt, ortText } from "./knoten";
   import { aktionAusfuehren } from "./zustand.svelte";
@@ -161,6 +162,9 @@
       <div class="infozeile">
         <span>Größe</span><span>{groesse != null ? groesseText(groesse) : "-"}{verweis ? " (Original)" : ""}</span>
       </div>
+      {#if k.speicher?.length}
+        <div class="infozeile"><span>Speicher</span><span><SpeicherZeichen speicher={k.speicher} namen /></span></div>
+      {/if}
     {/if}
     {#if verweis}
       <div class="infozeile">

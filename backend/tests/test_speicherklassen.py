@@ -323,3 +323,22 @@ async def test_alte_zwischendateien_werden_aufgeraeumt(dienst, tmp_path, benutze
     # Konsistenz-Aufräumen lässt die laufende Zwischendatei ebenfalls liegen
     await dienst.pool_aufraeumen()
     assert frisch.exists()
+
+
+async def test_datei_nennt_ihren_speicher(dienst, pool, tmp_path, benutzer_id):
+    """KW-21: jede Datei nennt, auf welchem Speicher ihre Blöcke liegen; ein Verweis den seines Originals."""
+    from app.adapters.postgres_metadata import PostgresMetadataRepository
+    klein = await dienst.datei_hochladen(benutzer_id, None, "klein.txt", b"k" * 10)
+    gross = await dienst.datei_hochladen(benutzer_id, None, "gross.bin", b"g" * 5000)
+    async with pool.connection() as conn:
+        liste = {k["name"]: k for k in await PostgresMetadataRepository(conn).kinder(benutzer_id, None)}
+    assert liste["klein.txt"]["speicher"] == [SCHNELL] and liste["gross.bin"]["speicher"] == [HAUPT]
+    assert klein["id"] and gross["id"]
+
+
+def test_beschreibungen_nur_eingerichtete_speicher():
+    from types import SimpleNamespace
+    from app.speicherklassen import beschreibungen
+    e = SimpleNamespace(haupt_name="HDD", haupt_medium="hdd", schnell_name="SSD", schnell_medium="SSD", schnell_pfad="/ssd")
+    assert [(b.klasse, b.name, b.medium) for b in beschreibungen(e)] == [(HAUPT, "HDD", "hdd"), (SCHNELL, "SSD", "ssd")]
+    assert [b.klasse for b in beschreibungen(SimpleNamespace(**{**vars(e), "schnell_pfad": ""}))] == [HAUPT]
