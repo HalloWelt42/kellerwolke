@@ -95,6 +95,13 @@ angezeigt, er geht nur in eine Datei (600), aus der die Einrichtung der App ihn 
 backend/.venv/bin/python tools/app_zugang.py --konto admin --app Vertonung --datei /srv/vertonung/.kellerwolke
 ```
 
+Die Freigabe "Alles lesen" (die App darf jede Datei des Kontos lesen, schreiben bleibt je Ordner) schaltet dasselbe
+Werkzeug, ohne den Schlüssel anzufassen (KW-29). Mit `--datei` legt es den Zugang dabei an, falls er fehlt:
+
+```bash
+backend/.venv/bin/python tools/app_zugang.py --konto admin --app Klartext --alles-lesen an
+```
+
 ## Viele Dateien einspielen (Übernahme aus einer früheren App)
 
 `tools/einspielen.py` spielt Dateien nach einem Plan ein, auf dem Rechner der Kellerwolke neben der laufenden App und
