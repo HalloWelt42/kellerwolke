@@ -172,6 +172,8 @@ class SpeicherAus(BaseModel):
     frei: int | None = None
     benutzt: int
     quota: int | None = None
+    # die größte Datei, die die Kellerwolke annimmt (KW-32): Apps prüfen davor und zeigen sie, statt still zu scheitern
+    max_datei: int
 
 
 class AppAus(BaseModel):
@@ -243,7 +245,7 @@ async def ich(akteur=Depends(aktuelle_app), ablage=Depends(hole_ablage)):
 @router.get("/speicher", response_model=SpeicherAus)
 async def speicher(akteur=Depends(aktuelle_app), ablage=Depends(hole_ablage)):
     """Freier und belegter Platz des Bestands und das Kontingent des Kontos, damit Apps ihn zeigen können."""
-    return await ablage.speicher.speicher_status(akteur.benutzer_id)
+    return {**await ablage.speicher.speicher_status(akteur.benutzer_id), "max_datei": EINSTELLUNGEN.max_upload}
 
 
 @router.get("/apps", response_model=list[AppAus])

@@ -58,6 +58,7 @@ async def speicher_status(benutzer=Depends(aktueller_benutzer), speicher=Depends
         ort=s.get("ort"),
         verfuegbar=s.get("verfuegbar", True),
         speicher=[SpeicherArtAus(klasse=b.klasse, name=b.name, medium=b.medium) for b in beschreibungen(EINSTELLUNGEN)],
+        max_datei=EINSTELLUNGEN.max_upload,
     )
 
 

@@ -90,6 +90,15 @@ def _kopiere_pool(quelle, ziel, fortschritt):
         fortschritt(i, gesamt)
 
 
+def _sha256_datei(pfad: Path, stueck: int = 8 * 1024 * 1024) -> str:
+    """Prüfsumme in Stücken: ein Block kann groß sein, die Datei kommt nie ganz in den Speicher (KW-32)."""
+    h = hashlib.sha256()
+    with open(pfad, "rb") as f:
+        while daten := f.read(stueck):
+            h.update(daten)
+    return h.hexdigest()
+
+
 def _pool_groesse(pfad) -> int:
     """Summe der Dateigroessen unter pfad (Bytes) - fuer die Platzpruefung."""
     return sum(p.stat().st_size for p in Path(pfad).rglob("*") if p.is_file())
@@ -187,7 +196,7 @@ def _pool_pruefen_fs(wurzeln, soll, tief):
             schluessel = (benutzer, datei.name)
             if schluessel in soll_map:
                 gesehen.add(schluessel)
-                if tief and hashlib.sha256(datei.read_bytes()).hexdigest() != datei.name:
+                if tief and _sha256_datei(datei) != datei.name:
                     beschaedigt.append(
                         {"besitzer_id": benutzer, "hash": datei.name, "groesse": soll_map[schluessel]}
                     )

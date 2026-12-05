@@ -111,6 +111,7 @@ class SpeicherStatusAus(BaseModel):
     ort: str | None = None       # aktueller Pfad des Objekt-Pools
     verfuegbar: bool = True       # ist der Objekt-Pool gerade erreichbar?
     speicher: list[SpeicherArtAus] = []   # die eingerichteten Speicher mit Name und Art (KW-21)
+    max_datei: int | None = None  # größte Datei, die angenommen wird (KELLERWOLKE_MAX_UPLOAD), sichtbar statt still (KW-32)
 
 
 class VersionAus(BaseModel):
